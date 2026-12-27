@@ -1,9 +1,12 @@
 /**
  * Takes real screenshots of the test build: `npm run build:e2e && node scripts/shots.ts [out] [name ...]`.
  * Every picture is the game itself, moved to a state and played for a few seconds.
+ * `gameplay` makes an animated picture and needs ffmpeg. `social` is the picture shown when the link is shared.
  */
-import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Page } from '@playwright/test';
 
 const [out = 'docs/screenshots', ...only] = process.argv.slice(2);
@@ -71,7 +74,12 @@ const phase = (name: string, seconds: number) => (p: Page): Promise<void> => p.e
   }
 }, [name, seconds] as const);
 
+const social = (p: Page): Promise<void> => p.evaluate(() => {
+  for (const b of document.querySelectorAll<HTMLElement>('#screen button')) b.style.visibility = 'hidden';
+});
+
 const SHOTS: Shot[] = [
+  { name: 'social', size: { width: 1280, height: 640 }, go: all(wait(1500), social) },
   { name: 'title', size: PC, go: wait(1500) },
   { name: 'title-phone', size: TALL, touch: true, go: wait(1500) },
   { name: 'title-phone-wide', size: WIDE, touch: true, go: wait(1500) },
@@ -85,7 +93,7 @@ const SHOTS: Shot[] = [
   { name: 'level-2-phone-wide', size: WIDE, touch: true, go: play(1, 14) },
   { name: 'boss-1', size: PC, go: play(0, 1.4, true) },
   { name: 'boss-1-split', size: PC, go: play(0, 4, true, 0.45) },
-  { name: 'boss-2', size: PC, go: play(1, 5.5, true) },
+  { name: 'boss-2', size: PC, go: play(1, 9, true) },
   { name: 'boss-3', size: PC, go: play(2, 7.4, true) },
   { name: 'boss-3-grown', size: PC, go: play(2, 4, true, 0.35) },
   { name: 'boss-4', size: PC, go: play(3, 2, true) },
@@ -111,6 +119,36 @@ const SHOTS: Shot[] = [
 
 const server = spawn(process.execPath, ['scripts/serve.ts', 'dist-e2e', '4199', '/'], { stdio: 'inherit' });
 const browser = await chromium.launch({ channel: 'chrome' });
+
+/** Plays short scenes on a stopped clock, one picture every 1/12 s, and joins them into an animated WebP. */
+async function gameplay(): Promise<void> {
+  const FPS = 12;
+  const LENGTH = Math.round(FPS * 3.2);
+  const frames = mkdtempSync(join(tmpdir(), 'rang-gang-'));
+  const scenes = [[1, 9, false, 1], [3, 14, false, 1], [4, 5, true, 0.3]] as const;
+  await Promise.all(scenes.map(async ([level, seconds, boss, share], scene) => {
+    const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+    await page.clock.install();
+    await page.goto(URL_);
+    await page.evaluate(() => document.fonts.ready);
+    await play(level, seconds, boss, share)(page);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    await page.mouse.move(480, 200);
+    await page.mouse.down();
+    for (let i = 0; i < LENGTH; i++) {
+      const a = i / 9;
+      await page.mouse.move(480 + Math.cos(a) * 200, 270 + Math.sin(a) * 150);
+      await page.evaluate(() => { const r = (window as any).__game.run; r.offerCards = () => { r.pendingCards = 0; }; r.player.hp = Math.max(r.player.hp, r.player.stat('maxHp') * 0.6); });
+      await page.clock.runFor(1000 / FPS);
+      await page.screenshot({ path: join(frames, `${String(scene * LENGTH + i).padStart(4, '0')}.png`) });
+    }
+    await page.close();
+  }));
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(FPS), '-i', join(frames, '%04d.png'), '-vf',
+    'scale=800:-1:flags=lanczos', '-c:v', 'libwebp_anim', '-quality', '62', '-compression_level', '5', '-loop', '0', `${out}/gameplay.webp`]);
+  rmSync(frames, { recursive: true });
+}
+if (only.includes('gameplay')) await gameplay();
 const queue = SHOTS.filter((s) => only.length === 0 || only.includes(s.name));
 const problems: string[] = [];
 await Promise.all(Array.from({ length: 4 }, async () => {

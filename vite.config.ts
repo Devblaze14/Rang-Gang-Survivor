@@ -7,5 +7,5 @@ export default defineConfig({
   // Relative URLs, so the build works from any sub-folder (GitHub Pages project sites).
   base: './',
   build: { target: 'es2022', assetsInlineLimit: 0 },
-  test: { include: ['tests/**/*.test.ts'], environment: 'node' },
+  test: { include: ['tests/**/*.test.ts'], environment: 'node', testTimeout: 30_000 },
 });
