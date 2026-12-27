@@ -1,0 +1,26 @@
+{
+  "name": "rang-gang",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Rang Gang: Holi Survivor. A 2D survivor game where painted ground is your health and your weapon.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "build:e2e": "vite build --mode e2e --outDir dist-e2e",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "balance": "node scripts/balance.ts",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.0.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

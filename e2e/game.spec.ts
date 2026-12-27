@@ -1,0 +1,252 @@
+import { expect, test, type Page } from '@playwright/test';
+
+
+const BOSSES = ['bunty', 'dj', 'professor', 'chachi', 'safedi'];
+
+/** Fails a test on any console error, page error or request to another host. */
+test.beforeEach(async ({ page }) => {
+  const bad: string[] = [];
+  page.on('pageerror', (e) => bad.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') bad.push(m.text()); });
+  page.on('request', (r) => { if (!/^(http:\/\/localhost:4173\/some\/folder\/|data:|blob:)/.test(r.url())) bad.push(`outside request ${r.url()}`); });
+  page.on('response', (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
+  (page as any).bad = bad;
+  await page.goto('./');
+});
+test.afterEach(({ page }) => {
+  expect((page as any).bad).toEqual([]);
+});
+
+const screen = (page: Page, name: string) => page.locator(`[data-screen="${name}"]`);
+const press = (page: Page, act: string) => page.locator(`[data-act="${act}"]`).first().click();
+const phase = (page: Page): Promise<string> => page.evaluate(() => (window as any).__game.run.phase);
+const start = async (page: Page): Promise<void> => {
+  await press(page, 'play');
+  await expect(page.locator('#hud')).toBeVisible();
+};
+
+/** Moves the current run to its boss, or straight to another level's boss. */
+async function toBoss(page: Page, level = 0): Promise<void> {
+  await page.evaluate((lv) => {
+    const g = (window as any).__game;
+    if (lv > 0) g.newRun({ ...JSON.parse(JSON.stringify(g.run.build)), level: lv, beaten: ['bunty', 'dj', 'professor', 'chachi'].slice(0, lv) }, 'bunty');
+    g.run.phaseTime = g.run.level.time;
+    g.run.player.inv = 1e9;
+  }, level);
+  await expect.poll(() => phase(page), { timeout: 8000 }).toBe('boss');
+}
+const beat = (page: Page): Promise<void> => page.evaluate(() => {
+  const { run } = (window as any).__game;
+  run.boss.hp = 0;
+  run.bossBeaten();
+});
+
+test('title, first move and automatic fire', async ({ page }) => {
+  await expect(page.getByRole('heading', { name: 'Rang Gang' })).toBeVisible();
+  await start(page);
+  await expect(page.locator('.hint')).toContainText('You shoot automatically');
+  const x = await page.evaluate(() => (window as any).__game.run.player.x);
+  await page.keyboard.down('KeyD');
+  await page.waitForTimeout(700);
+  await page.keyboard.up('KeyD');
+  expect(await page.evaluate(() => (window as any).__game.run.player.x)).toBeGreaterThan(x + 80);
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.build.kills), { timeout: 15_000 }).toBeGreaterThan(0);
+});
+
+test('mouse steering and Gulal Blast', async ({ page }) => {
+  await start(page);
+  const at = await page.evaluate(() => (window as any).__game.run.player.y);
+  await page.mouse.move(640, 680);
+  await page.mouse.down();
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  expect(await page.evaluate(() => (window as any).__game.run.player.y)).toBeGreaterThan(at + 50);
+  await page.keyboard.press('Space');
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.player.blastCd)).toBeGreaterThan(0);
+});
+
+test('every upgrade can be chosen from its card, by click and by key', async ({ page }) => {
+  await start(page);
+  const total = await page.evaluate(() => {
+    const { run } = (window as any).__game;
+    const stats = Object.keys(run.build.stats).map((stat) => ({ type: 'stat', stat, picks: 1 }));
+    const weapons = ['shotgun', 'mortar', 'hose', 'drum', 'gujiya'].map((weapon) => ({ type: 'weapon', weapon, level: 1 }));
+    const levels = [2, 3, 4].map((level) => ({ type: 'weapon', weapon: 'pichkari', level }));
+    (window as any).queue = [...stats, ...weapons, ...levels, { type: 'treat', treat: 'heal' }, { type: 'treat', treat: 'coins' }];
+    return (window as any).queue.length;
+  });
+  for (let i = 0; i < total; i++) {
+    await page.evaluate((n) => { const g = (window as any).__game; g.run.player.inv = 1e9; g.run.pendingCards = 0; g.run.cards = [(window as any).queue[n]]; }, i);
+    await expect(page.locator('.card')).toHaveCount(1);
+    await expect(page.locator('.card')).not.toContainText('undefined');
+    if (i % 2) await page.keyboard.press('Digit1');
+    else await page.locator('.card').click();
+    await expect(screen(page, 'cards')).toHaveCount(0);
+  }
+  const build = await page.evaluate(() => (window as any).__game.run.build);
+  expect(Object.values(build.stats).every((n) => (n as number) >= 1)).toBe(true);
+  expect(build.weapons).toHaveLength(6);
+  await expect(page.locator('.slot.gold')).toHaveCount(1);
+});
+
+test('reroll is free once', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => (window as any).__game.run.offerCards());
+  await expect(page.locator('.card')).toHaveCount(3);
+  await press(page, 'reroll');
+  await expect(page.locator('[data-act="reroll"]')).toBeDisabled();
+});
+
+test('lose, retry with the same build, then a new run, three times in a row', async ({ page }) => {
+  await start(page);
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => { const { run } = (window as any).__game; run.build.coins = 42; run.gainXp(3); run.lose('Balloon Bablu'); });
+    await expect(screen(page, 'lost')).toContainText('Balloon Bablu');
+    await press(page, 'retry');
+    await expect.poll(() => phase(page)).toBe('wave');
+    expect(await page.evaluate(() => (window as any).__game.run.build.coins)).toBe(0);
+    await expect(page.locator('#hud')).toBeVisible();
+  }
+  await page.evaluate(() => (window as any).__game.run.lose('Chhotu'));
+  await press(page, 'play');
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.build.time)).toBeLessThan(3);
+});
+
+test('pause during a boss really stops it', async ({ page }) => {
+  await start(page);
+  await toBoss(page);
+  await page.keyboard.press('Escape');
+  await expect(screen(page, 'pause')).toBeVisible();
+  const time = (): Promise<number> => page.evaluate(() => (window as any).__game.run.time);
+  const before = await time();
+  await page.waitForTimeout(500);
+  expect(await time()).toBe(before);
+  await press(page, 'settings');
+  await press(page, 'back');
+  await expect(screen(page, 'pause')).toBeVisible();
+  await press(page, 'resume');
+  await expect.poll(time).toBeGreaterThan(before);
+});
+
+test('hiding the tab pauses the game', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(screen(page, 'pause')).toBeVisible();
+});
+
+test('mute and settings survive a reload', async ({ page }) => {
+  await press(page, 'mute');
+  await expect(page.locator('[data-act="mute"]')).toHaveText('Sound: off');
+  await press(page, 'settings');
+  await page.locator('[data-set="calm"]').check();
+  await page.reload();
+  await expect(page.locator('[data-act="mute"]')).toHaveText('Sound: off');
+  expect(await page.evaluate(() => (window as any).__game.save.settings.calm)).toBe(true);
+});
+
+test('beat a boss, shop, pick a helper, play on, reload and continue', async ({ page }) => {
+  await start(page);
+  await toBoss(page);
+  await beat(page);
+  await expect(page.locator('.card')).toHaveCount(3, { timeout: 8000 });
+  await page.locator('.card').first().click();
+  await expect(screen(page, 'shop')).toBeVisible();
+  await page.evaluate(() => { const g = (window as any).__game; g.run.build.coins = 40; g.screens.shop(g.run); });
+  await page.locator('.card').first().click();
+  await expect(page.locator('.card').first()).toContainText('Sold!');
+  await press(page, 'leaveShop');
+  await expect(screen(page, 'map')).toContainText('Rang Bazaar');
+  await press(page, 'go');
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.levelIndex)).toBe(1);
+  const saved = await page.evaluate(() => (window as any).__game.run.snapshot);
+  await page.keyboard.press('KeyE');
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.helperUsed)).toBe(true);
+
+  await page.reload();
+  await expect(page.locator('[data-act="continue"]')).toContainText('Level 2');
+  await press(page, 'continue');
+  expect(await page.evaluate(() => (window as any).__game.run.snapshot)).toEqual(saved);
+});
+
+test('a broken save is ignored', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('rang-gang-save', '{"version":1,"progress":{"level":99}}'));
+  await page.reload();
+  await expect(page.locator('[data-act="play"]')).toBeVisible();
+  await expect(page.locator('[data-act="continue"]')).toHaveCount(0);
+});
+
+for (const [level, id] of BOSSES.entries()) {
+  test(`boss ${id}: every phase draws and runs`, async ({ page }) => {
+    await start(page);
+    await toBoss(page, level);
+    expect(await page.evaluate(() => (window as any).__game.run.boss.def.id)).toBe(id);
+    for (const share of [1, 0.6, 0.45, 0.3]) {
+      await page.evaluate((s) => { const { run } = (window as any).__game; run.player.weapons = []; run.player.hp = 1e6; run.boss.hp = run.boss.maxHp * s; }, share);
+      await page.waitForTimeout(3200);
+      expect(await phase(page)).toBe('boss');
+    }
+    await beat(page);
+    await expect.poll(() => phase(page)).not.toBe('boss');
+  });
+}
+
+test('win: rainbow, dance, results and best time', async ({ page }) => {
+  await start(page);
+  await toBoss(page, 4);
+  await beat(page);
+  await expect.poll(() => phase(page), { timeout: 8000 }).toBe('ending');
+  await expect(screen(page, 'won')).toContainText('Bura na mano, Holi hai!', { timeout: 14_000 });
+  expect(await page.evaluate(() => (window as any).__game.save.best.time)).not.toBeNull();
+  await press(page, 'play');
+  await expect.poll(() => phase(page)).toBe('wave');
+});
+
+for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+  const touch = Math.min(size.width, size.height) < 500;
+  test.describe(`${size.width} x ${size.height}`, () => {
+    test.use({ viewport: size, hasTouch: touch, isMobile: touch });
+    test('controls and panels fit and work', async ({ page }) => {
+      await press(page, 'play');
+      const fits = async (selector: string, min = 0): Promise<void> => {
+        for (const b of await page.locator(selector).all()) {
+          if (!(await b.isVisible())) continue;
+          const r = (await b.boundingBox())!;
+          expect(r.x).toBeGreaterThanOrEqual(-1);
+          expect(r.y).toBeGreaterThanOrEqual(-1);
+          expect(r.x + r.width).toBeLessThanOrEqual(size.width + 1);
+          expect(r.y + r.height).toBeLessThanOrEqual(size.height + 1);
+          expect(Math.min(r.width, r.height)).toBeGreaterThanOrEqual(min);
+        }
+      };
+      await page.evaluate(() => { (window as any).__game.run.helper = 'bunty'; });
+      await expect(page.locator('.act.helper')).toBeVisible();
+      await fits('#hud button', 64);
+      if (touch) {
+        // Real touches through the browser: drag to move with one finger, blast with another.
+        const cdp = await page.context().newCDPSession(page);
+        const send = (type: string, points: { x: number; y: number; id: number }[]) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: points });
+        const x = await page.evaluate(() => (window as any).__game.run.player.x);
+        const from = { x: size.width * 0.3, y: size.height * 0.6 };
+        await send('touchStart', [{ ...from, id: 1 }]);
+        await send('touchMove', [{ x: from.x + 50, y: from.y, id: 1 }]);
+        await expect(page.locator('.stick')).toBeVisible();
+        const b = (await page.locator('.act.blast').boundingBox())!;
+        await send('touchStart', [{ x: from.x + 50, y: from.y, id: 1 }, { x: b.x + 40, y: b.y + 40, id: 2 }]);
+        await page.waitForTimeout(500);
+        await send('touchEnd', []);
+        const now = await page.evaluate(() => { const { player } = (window as any).__game.run; return { x: player.x, cd: player.blastCd }; });
+        expect(now.x).toBeGreaterThan(x + 40);
+        expect(now.cd).toBeGreaterThan(0);
+        await expect(page.locator('.stick')).toBeHidden();
+      }
+      await page.evaluate(() => (window as any).__game.run.offerCards());
+      await expect(page.locator('.card')).toHaveCount(3);
+      await page.waitForTimeout(300);
+      await fits('.card, .btn');
+      expect(await page.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, scrollY])).toEqual([true, 0]);
+    });
+  });
+}

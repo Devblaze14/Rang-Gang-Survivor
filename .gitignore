@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-e2e/
+
+# Test output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Logs and local settings
+*.log
+*.local
+.env
+.env.*
+*.tsbuildinfo
+
+# Editors and operating systems
+.vscode/
+.idea/
+.claude/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Private working notes, not part of the game
+Rang_Gang_Survivor_Handoff.md
