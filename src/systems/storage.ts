@@ -64,6 +64,9 @@ export const loadSave = async (): Promise<Save> => parseSave(await platform.read
 
 let pending: Save | null = null;
 let timer = 0;
+let failures = 0;
+/** A save the site refuses is tried again a few times, a little later each time. */
+const MAX_RETRIES = 5;
 
 export function writeSave(save: Save): void {
   pending = save;
@@ -75,6 +78,14 @@ export function writeSave(save: Save): void {
 export function flushSave(): void {
   if (!pending) return;
   clearTimeout(timer);
-  void platform.write(KEY, JSON.stringify(pending));
+  const save = pending;
   pending = null;
+  void platform.write(KEY, JSON.stringify(save)).then((kept) => {
+    if (kept) failures = 0;
+    // A newer save that is already waiting contains everything this one did.
+    else if (!pending && failures++ < MAX_RETRIES) {
+      pending = save;
+      timer = window.setTimeout(flushSave, 1000 * failures);
+    }
+  });
 }

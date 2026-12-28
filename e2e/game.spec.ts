@@ -62,6 +62,10 @@ const withAds = (page: Page, result: 'closed' | 'rewarded'): Promise<void> => pa
   });
 }, result);
 const ads = (page: Page): Promise<string[]> => page.evaluate(() => (window as any).ads);
+const storedCoins = (page: Page): Promise<number> => page.evaluate(async () => {
+  const [v] = await (window as any).bridge.storage.get(['splat-gang-save']);
+  return (typeof v === 'string' ? JSON.parse(v) : v).progress.coins;
+});
 const lose = (page: Page): Promise<void> => page.evaluate(() => (window as any).__game.run.lose('Chhotu'));
 
 test('title, first move and automatic fire', async ({ page }) => {
@@ -293,6 +297,24 @@ test('the shop pays coins for one ad', async ({ page }) => {
   await press(page, 'coinAd');
   await expect.poll(coins).toBe(before + 8);
   await expect(page.locator('[data-act="coinAd"]')).toHaveCount(0);
+  await expect.poll(() => storedCoins(page)).toBe(before + 8);
+});
+
+test('a save the site refuses is tried again', async ({ page }) => {
+  await expect(screen(page, 'title')).toBeVisible();
+  await page.evaluate(() => {
+    // Without a site around it, the Bridge keeps saves in the browser.
+    const { setItem } = Storage.prototype;
+    (window as any).refused = 0;
+    Storage.prototype.setItem = function (...args: [string, string]): void {
+      if ((window as any).refused++ < 2) throw new Error('busy');
+      setItem.apply(this, args);
+    };
+  });
+  await press(page, 'mute');
+  await expect.poll(() => page.evaluate(async () => String((await (window as any).bridge.storage.get(['splat-gang-save']))[0]).includes('"muted":true')
+    || (await (window as any).bridge.storage.get(['splat-gang-save']))[0]?.settings?.muted === true), { timeout: 12_000 }).toBe(true);
+  expect(await page.evaluate(() => (window as any).refused)).toBeGreaterThanOrEqual(3);
 });
 
 test('without ads on the site nothing offers one', async ({ page }) => {
@@ -334,12 +356,28 @@ test('music plays, and the site can pause and mute the game', async ({ page }) =
   await expect.poll(track).toBe('music-1-boss');
 });
 
-for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }, { width: 768, height: 1024 }, { width: 720, height: 720 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }, { width: 768, height: 1024 }, { width: 720, height: 720 }, { width: 844, height: 391 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
   const tablet = size.width === 768;
-  const touch = tablet || Math.min(size.width, size.height) < 500;
+  // 844 x 391 stands for a small desktop window.
+  const touch = tablet || (Math.min(size.width, size.height) < 500 && size.height !== 391);
   const { userAgent } = tablet ? devices['iPad Pro 11'] : devices['Pixel 7'];
   test.describe(`${size.width} x ${size.height}`, () => {
     test.use({ viewport: size, hasTouch: touch, isMobile: touch, ...(touch && { userAgent }) });
+    test('menus fit, and the first hint hides no button', async ({ page }) => {
+      for (const name of ['how', 'settings', 'credits']) {
+        await press(page, name);
+        await page.waitForTimeout(300);
+        const r = (await page.locator('.sheet').boundingBox())!;
+        expect(r.y, name).toBeGreaterThanOrEqual(-1);
+        expect(r.y + r.height, name).toBeLessThanOrEqual(size.height + 1);
+        await page.locator('#screen .btn.main').click();
+      }
+      await press(page, 'play');
+      await expect(page.locator('.hint')).toBeVisible();
+      const a = (await page.locator('.hint').boundingBox())!;
+      const b = (await page.locator('.act.blast').boundingBox())!;
+      expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+    });
     test('controls and panels fit and work', async ({ page }) => {
       await press(page, 'play');
       const fits = async (selector: string, min = 0): Promise<void> => {

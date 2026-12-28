@@ -265,6 +265,7 @@ class Game {
           run.build.coins += AD_COINS;
           this.sounds.play('coin');
           this.bank();
+          flushSave();
           this.screens.shop(run, 0);
         });
         break;

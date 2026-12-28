@@ -97,11 +97,14 @@ export const platform = {
     }
   },
 
-  async write(key: string, value: string): Promise<void> {
+  /** Resolves to false if the site did not take the value. */
+  async write(key: string, value: string): Promise<boolean> {
+    if (!ready) return true;
     try {
-      if (ready) await bridge.storage.set([key], [value]);
+      await bridge.storage.set([key], [value]);
+      return true;
     } catch {
-      // Nothing useful to do: progress simply is not kept.
+      return false;
     }
   },
 
