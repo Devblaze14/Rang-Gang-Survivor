@@ -11,31 +11,42 @@ import { Renderer } from './render/renderer.ts';
 import { Screens } from './render/screens.ts';
 import { createDemo, demoInput, keepDemoGoing } from './systems/demo.ts';
 import { Input } from './systems/input.ts';
-import { loadSave, writeSave, type Settings } from './systems/storage.ts';
+import { platform } from './systems/platform.ts';
+import { flushSave, loadSave, writeSave, type Save, type Settings } from './systems/storage.ts';
 
 const STEP = 1 / 60;
 /** After a long stall the game slows down instead of jumping ahead. */
 const MAX_FRAME = 0.1;
 
-const isPhone = (): boolean =>
-  matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 820;
+/** Languages the text exists in; the first is the fallback. */
+const LANGUAGES = ['en'] as const;
+/** Coins for watching an ad in the shop. */
+const AD_COINS = 8;
 
 /** Ties the rules, the picture, the sound and the menus together. */
 class Game {
-  private readonly save = loadSave();
-  private readonly phone = isPhone();
+  private readonly save: Save;
+  private readonly touch = platform.touch;
+  /** Small touch screens also get a closer camera and lighter effects. */
+  private readonly phone = this.touch && Math.min(window.innerWidth, window.innerHeight) < 820;
   private readonly canvas = document.querySelector<HTMLCanvasElement>('#game')!;
   private readonly renderer = new Renderer(this.canvas, this.phone);
-  private readonly input = new Input(this.canvas);
+  private readonly input = new Input(this.canvas, this.touch);
   private readonly hud = new Hud(document.querySelector('#hud')!, this.input, () => this.togglePause());
-  private readonly screens = new Screens(document.querySelector('#screen')!, (n, v) => this.act(n, v));
-  private readonly audio = new AudioEngine(this.save.settings);
-  private readonly sounds = new SoundEffects(this.audio);
-  private readonly music = new Music(this.audio);
+  private readonly screens = new Screens(document.querySelector('#screen')!, (n, v) => this.act(n, v), this.touch);
+  private readonly audio: AudioEngine;
+  private readonly sounds: SoundEffects;
+  private readonly music: Music;
   private readonly maxEnemies = this.phone ? 75 : 110;
   private run = createDemo(this.maxEnemies);
   private demo = true;
   private paused = false;
+  /** The site asked for a stop, usually for an ad. The game goes on by itself afterwards. */
+  private held = false;
+  /** An ad was asked for; buttons wait until it is over. */
+  private busy = false;
+  /** The shop's ad offer is open once per visit. */
+  private coinAd = false;
   private helper: BossId = 'bunty';
   private carry = 0;
   private last = performance.now();
@@ -45,9 +56,12 @@ class Game {
   /** Where "Done" on settings and help goes back to. */
   private under: 'title' | 'pause' = 'title';
 
-  constructor() {
-    document.body.classList.toggle('touch', this.phone);
-    this.input.touched = this.phone;
+  constructor(save: Save, audio: AudioEngine) {
+    this.save = save;
+    this.audio = audio;
+    this.sounds = new SoundEffects(audio);
+    this.music = new Music(audio);
+    document.body.classList.toggle('touch', this.touch);
     this.input.onFirst = () => this.audio.start();
     this.input.onPause = () => this.togglePause();
     this.input.onDigit = (n) => {
@@ -55,8 +69,19 @@ class Game {
     };
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => {
-      this.audio.hidden(document.hidden);
-      if (document.hidden) this.pause();
+      this.audio.silenced('hidden', document.hidden);
+      if (document.hidden) {
+        this.pause();
+        flushSave();
+      }
+    });
+    window.addEventListener('pagehide', flushSave);
+    this.audio.silenced('site', !platform.audioOn);
+    platform.onAudio((on) => this.audio.silenced('site', !on));
+    platform.onPause((paused) => {
+      this.held = paused;
+      this.audio.silenced('held', paused);
+      if (paused) this.input.release();
     });
     this.applySettings();
     this.resize();
@@ -98,6 +123,32 @@ class Game {
     }
     this.save.best.level = Math.max(this.save.best.level, run.levelIndex + 1);
     writeSave(this.save);
+    platform.level('level_started', run.levelIndex + 1);
+  }
+
+  /** Keeps a beaten level and what was bought after it, even if the page closes in the shop. */
+  private bank(): void {
+    const next = this.run.nextBuild();
+    if (next.level < (this.save.progress?.level ?? 0)) return;
+    this.save.progress = next;
+    writeSave(this.save);
+  }
+
+  /** Offers an ad break, then goes on. The site decides whether an ad really shows. */
+  private afterAd(placement: string, next: () => void): void {
+    this.busy = true;
+    void platform.adBreak(placement).then(() => {
+      this.busy = false;
+      next();
+    });
+  }
+
+  private reward(placement: string, give: () => void): void {
+    this.busy = true;
+    void platform.rewardedAd(placement).then((earned) => {
+      this.busy = false;
+      if (earned) give();
+    });
   }
 
   private newRun(build?: Build, helper: BossId | null = null): void {
@@ -141,6 +192,7 @@ class Game {
     this.paused = true;
     this.input.release();
     this.screens.pause(this.run);
+    platform.level('level_paused', this.run.levelIndex + 1);
   }
 
   private togglePause(): void {
@@ -150,17 +202,25 @@ class Game {
   }
 
   private act(name: string, value: string): void {
+    if (this.busy) return;
     this.audio.start();
     if (name !== 'set') this.sounds.play('click');
     const { run, save } = this;
     switch (name) {
-      case 'play': this.newRun(); break;
+      case 'play':
+        if (this.demo) this.newRun();
+        else this.afterAd('new_run', () => this.newRun());
+        break;
       case 'continue': if (save.progress) this.newRun(save.progress, save.progress.beaten.at(-1) ?? null); break;
-      case 'retry': this.newRun(run.snapshot, run.helper); break;
-      case 'quit': this.toTitle(); break;
+      case 'retry': this.afterAd('level_failed', () => this.newRun(run.snapshot, run.helper)); break;
+      case 'revive':
+        if (run.canRevive) this.reward('revive', () => this.revive());
+        break;
+      case 'quit': this.afterAd('return_to_menu', () => this.toTitle()); break;
       case 'resume':
         this.paused = false;
         this.screens.hide();
+        platform.level('level_resumed', run.levelIndex + 1);
         break;
       case 'settings':
         this.under = this.paused ? 'pause' : 'title';
@@ -178,6 +238,7 @@ class Game {
       case 'mute':
         save.settings.muted = !save.settings.muted;
         this.applySettings();
+        writeSave(save);
         this.screens.title(save);
         break;
       case 'set': this.change(value); break;
@@ -192,8 +253,20 @@ class Game {
         this.screens.cards(run);
         break;
       case 'buy':
-        if (run.buy(Number(value))) this.sounds.play('coin');
-        this.screens.shop(run);
+        if (run.buy(Number(value))) {
+          this.sounds.play('coin');
+          this.bank();
+        }
+        this.screens.shop(run, this.coinOffer);
+        break;
+      case 'coinAd':
+        if (this.coinOffer) this.reward('shop_coins', () => {
+          this.coinAd = false;
+          run.build.coins += AD_COINS;
+          this.sounds.play('coin');
+          this.bank();
+          this.screens.shop(run, 0);
+        });
         break;
       case 'leaveShop':
         run.leaveShop();
@@ -205,10 +278,26 @@ class Game {
         this.screens.map(run, this.helper);
         break;
       case 'go':
-        run.nextLevel(this.helper);
-        this.enterLevel();
+        this.afterAd('level_completed', () => {
+          run.nextLevel(this.helper);
+          this.enterLevel();
+        });
         break;
     }
+  }
+
+  /** Coins the shop may offer for an ad, or 0. */
+  private get coinOffer(): number {
+    return this.coinAd && platform.canReward ? AD_COINS : 0;
+  }
+
+  private revive(): void {
+    this.run.revive();
+    this.endDelay = 0;
+    this.input.release();
+    this.hud.root.hidden = false;
+    this.screens.hide();
+    platform.level('level_resumed', this.run.levelIndex + 1);
   }
 
   private change(pair: string): void {
@@ -217,12 +306,12 @@ class Game {
     if (key === 'music' || key === 'effects') s[key] = Number(value);
     else s[key] = value === 'true';
     this.applySettings();
+    writeSave(this.save);
   }
 
   private applySettings(): void {
     this.audio.apply(this.save.settings);
     this.renderer.motion = this.save.settings.calm ? 0 : 1;
-    writeSave(this.save);
   }
 
   // ---- frame ----
@@ -233,7 +322,7 @@ class Game {
     this.last = now;
     const { run, renderer } = this;
     const fx = renderer.fx;
-    const waiting = this.paused || !!run.cards || run.phase === 'shop' || run.phase === 'map';
+    const waiting = this.paused || this.held || this.busy || !!run.cards || run.phase === 'shop' || run.phase === 'map';
 
     if (!waiting) {
       if (fx.freeze > 0) fx.freeze -= dt;
@@ -268,7 +357,7 @@ class Game {
         if (this.demo) continue;
         if (e.t === 'sound') this.sounds.play(e.id);
         else if (e.t === 'beat') this.music.sync(e.n);
-        else if (e.t === 'hurt' && this.save.settings.vibration) navigator.vibrate?.(20);
+        else if (e.t === 'hurt' && this.touch && this.save.settings.vibration) navigator.vibrate?.(20);
       }
       run.events.length = 0;
       if (run.cards) break;
@@ -280,14 +369,21 @@ class Game {
     if (run.cards) {
       if (screens.current !== 'cards') screens.cards(run);
     } else if (run.phase === 'shop') {
-      if (screens.current !== 'shop') screens.shop(run);
+      if (screens.current !== 'shop') {
+        this.coinAd = true;
+        this.bank();
+        platform.level('level_completed', run.levelIndex + 1);
+        platform.achievement();
+        screens.shop(run, this.coinOffer);
+      }
     } else if (run.phase === 'lost') {
       // A moment to see who coloured you before the panel covers it.
       this.endDelay += dt;
       if (this.endDelay > 1 && screens.current !== 'lost') {
         this.hud.root.hidden = true;
         this.keepRecords();
-        screens.lost(run);
+        platform.level('level_failed', run.levelIndex + 1);
+        screens.lost(run, run.canRevive && platform.canReward);
       }
     } else if (run.phase === 'won' && screens.current !== 'won') {
       this.hud.root.hidden = true;
@@ -295,6 +391,8 @@ class Game {
       const record = best === null || run.build.time < best;
       if (record) this.save.best.time = run.build.time;
       this.keepRecords();
+      platform.level('level_completed', run.levelIndex + 1);
+      platform.achievement();
       screens.won(run, this.save, record);
     }
     if (run.phase === 'ending' || run.phase === 'won') this.hud.root.hidden = true;
@@ -320,6 +418,14 @@ class Game {
   }
 }
 
-const game = new Game();
-// Browser tests may look inside the game. This branch does not exist in the production build.
-if (import.meta.env.MODE === 'e2e') Object.assign(window, { __game: game });
+/** Loads saves and sound, then opens the title. The Bridge must be running already. */
+export async function startGame(progress: (share: number) => void): Promise<void> {
+  document.documentElement.lang = LANGUAGES.find((l) => l === platform.language) ?? LANGUAGES[0];
+  const save = await loadSave();
+  const audio = new AudioEngine(save.settings);
+  await Promise.all([audio.load(progress), document.fonts.load("800 20px 'Baloo 2'"), document.fonts.load("700 16px 'Nunito'")]);
+  const game = new Game(save, audio);
+  void audio.loadRest();
+  // Browser tests may look inside the game. This branch does not exist in the production build.
+  if (import.meta.env.MODE === 'e2e') Object.assign(window, { __game: game });
+}

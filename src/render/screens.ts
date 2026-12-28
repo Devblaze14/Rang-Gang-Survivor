@@ -8,6 +8,9 @@ import type { Card, ShopOffer } from '../game/types.ts';
 import type { Save, Settings } from '../systems/storage.ts';
 import { iconUrl } from './icons.ts';
 
+/** The name on the title screen. It must match the name in the publication request. */
+export const SUBTITLE = 'Colour Survivor';
+
 export type Action = (name: string, value: string) => void;
 
 const COLORS = [PALETTE.pink, PALETTE.marigold, PALETTE.green, PALETTE.violet, PALETTE.sky];
@@ -39,13 +42,18 @@ function cardFace(card: Card | ShopOffer): { icon: string; gold: boolean; tag: s
   return { ...treat, gold: false, tag: 'Treat', tagClass: '' };
 }
 
+/** Marks a button that opens an ad. */
+const AD_ICON = '<svg class="ad" viewBox="0 0 32 26" aria-hidden="true"><rect x="2" y="2" width="28" height="22" rx="5" fill="#fff" stroke="#2A1230" stroke-width="3.5"/><path d="M13 8l8 5-8 5z" fill="#2A1230"/></svg>';
+
 /** Menus and panels, as plain HTML over the canvas. */
 export class Screens {
   private readonly root: HTMLElement;
+  private readonly touch: boolean;
   current = '';
 
-  constructor(root: HTMLElement, act: Action) {
+  constructor(root: HTMLElement, act: Action, touch: boolean) {
     this.root = root;
+    this.touch = touch;
     root.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
       if (b && !b.disabled) act(b.dataset['act']!, b.dataset['value'] ?? '');
@@ -78,7 +86,7 @@ export class Screens {
     const p = save.progress;
     this.put('title', `
       <div class="title">
-        <div class="logo"><h1 aria-label="Rang Gang">${letters('RANG', 0)}<br>${letters('GANG', 3)}</h1><p>Holi Survivor</p></div>
+        <div class="logo"><h1 aria-label="Splat Gang">${letters('SPLAT', 0)}<br>${letters('GANG', 3)}</h1><p>${SUBTITLE}</p></div>
         <div class="menu">
           ${btn('play', 'Play', 'main')}
           ${p ? btn('continue', `Continue<small>Level ${p.level + 1}: ${LEVELS[p.level]!.name}</small>`) : ''}
@@ -101,7 +109,8 @@ export class Screens {
         run.freeReroll ? 'Reroll (free)' : extra > 0 ? `Reroll (${extra} left)` : 'Reroll used'}</button></div></div>`);
   }
 
-  shop(run: Run): void {
+  /** `adCoins`: coins offered for watching an ad, 0 for no offer. */
+  shop(run: Run, adCoins: number): void {
     const coins = run.build.coins;
     const html = run.shop.map((o, i) => {
       const f = cardFace(o);
@@ -111,7 +120,7 @@ export class Screens {
     }).join('');
     this.put('shop', `<div class="sheet wide"><h2>Mithai Shop</h2>
       <p class="sub">You have <b>${coins} coins</b> and ${Math.ceil(run.player.hp)} of ${run.player.stat('maxHp')} HP. Take your time.</p>
-      <div class="cards">${html}</div><div class="row">${btn('leaveShop', 'Onwards', 'main')}</div></div>`);
+      <div class="cards">${html}</div><div class="row">${adCoins ? btn('coinAd', `${AD_ICON}Watch an ad: +${adCoins} coins`, 'gold') : ''}${btn('leaveShop', 'Onwards', 'main')}</div></div>`);
   }
 
   map(run: Run, chosen: BossId): void {
@@ -130,7 +139,7 @@ export class Screens {
 
   pause(run: Run): void {
     const mins = clock(run.build.time);
-    this.put('pause', `<div class="sheet"><h2>Paused</h2><p class="sub">${run.level.name}. ${run.build.kills} coloured in ${mins}.</p>
+    this.put('pause', `<div class="sheet"><h2>Paused</h2><p class="sub">${run.level.name}. ${run.build.kills} splashed in ${mins}.</p>
       <div class="row">${btn('resume', 'Resume', 'main')}${btn('settings', 'Settings')}${btn('quit', 'Quit to title')}</div></div>`);
   }
 
@@ -140,7 +149,7 @@ export class Screens {
     const check = (k: 'muted' | 'vibration' | 'calm', label: string): string =>
       `<label class="opt">${label}<input type="checkbox" ${s[k] ? 'checked' : ''} data-set="${k}"></label>`;
     this.put('settings', `<div class="sheet"><h2>Settings</h2>${range('music', 'Music')}${range('effects', 'Sound effects')}
-      ${check('muted', 'Mute everything')}${check('vibration', 'Vibrate when hit (phones)')}${check('calm', 'Less shaking and flashing')}
+      ${check('muted', 'Mute everything')}${this.touch ? check('vibration', 'Vibrate when hit') : ''}${check('calm', 'Less shaking and flashing')}
       <div class="row">${btn('back', 'Done', 'main')}</div></div>`);
   }
 
@@ -149,34 +158,36 @@ export class Screens {
     const img = (id: string): string => `<img src="${iconUrl(id)}" alt="">`;
     const dot = (color: string): string => `<div class="dot" style="background:${color}"></div>`;
     this.put('how', `<div class="sheet"><h2>How to play</h2><ul class="how" style="margin-top:12px">
-      ${item(img('pichkari'), 'Just move', 'Weapons aim and fire by themselves. PC: WASD, arrows or hold the mouse. Phone: drag anywhere.')}
-      ${item(img('drop'), 'Gulal Blast', 'Space, or the big button. Clears shots and pushes everyone back.')}
+      ${item(img('pichkari'), 'Just move', `Weapons aim and fire by themselves. ${this.touch ? 'Drag anywhere to run.' : 'Use WASD, the arrow keys, or hold the mouse button.'}`)}
+      ${item(img('drop'), 'Gulal Blast', `${this.touch ? 'The big pink button' : 'Press Space'}. Clears shots and pushes everyone back.`)}
       ${item(dot(PALETTE.pink), 'Pink ground is yours', 'You run faster on it and slowly heal.')}
       ${item(dot(PALETTE.green), 'Other colours are theirs', 'They slow you down. Paint over them.')}
-      ${item(img('star'), 'Bosses become friends', 'Beat one, then call it with E or the yellow button. Once per level.')}
+      ${item(img('star'), 'Bosses become friends', `Beat one, then call it with ${this.touch ? 'the yellow button' : 'the E key'}. Once per level.`)}
+      ${this.touch ? '' : '<li><div class="keycap">P</div><div><b>Pause</b><br>Pick upgrades with 1, 2 and 3, or click them.</div></li>'}
       </ul><div class="row">${btn('back', 'Got it', 'main')}</div></div>`);
   }
 
   credits(): void {
-    this.put('credits', `<div class="sheet"><h2>Credits</h2><p class="sub">Made by Nikhil Kumar Singh for Holi, with help from Claude.<br><br>
+    this.put('credits', `<div class="sheet"><h2>Credits</h2><p class="sub">Made by Nikhil Kumar Singh.<br><br>
       Fonts: Baloo 2 (Ek Type) and Nunito (The Nunito Project Authors), SIL Open Font License.<br><br>
-      All drawings, sounds and tunes are made by the game's own code. The bosses, weapons and paint rules are invented for fun; colours, dhol, gujiya and thandai are real parts of Holi.</p>
+      Tunes made for this game, played on recorded instruments from VSCO 2 Community Edition (Versilian Studios) and the Sonic Pi tabla set.
+      Effects mixed from recordings by Kenney, rubberduck and Ben Burnes. All CC0.<br><br>Runs on the Playgama Bridge, LGPL 3.0 (licence in the licences folder).</p>
       <div class="row">${btn('back', 'Back', 'main')}</div></div>`);
   }
 
-  lost(run: Run): void {
-    this.put('lost', `<div class="sheet"><h2>Poora rang diya!</h2><p class="sub">Fully coloured by <b>${run.lostTo}</b>.</p>
-      <div class="stats"><div><b>${run.levelIndex + 1} of 5</b>${run.level.name}</div><div><b>${clock(run.build.time)}</b>time</div><div><b>${run.build.kills}</b>coloured</div></div>
-      <div class="row">${btn('retry', 'Retry level', 'main')}${btn('play', 'New run')}${btn('quit', 'Title')}</div></div>`);
+  lost(run: Run, canRevive: boolean): void {
+    this.put('lost', `<div class="sheet"><h2>Totally splashed!</h2><p class="sub">Soaked in colour by <b>${run.lostTo}</b>.</p>
+      <div class="stats"><div><b>${run.levelIndex + 1} of 5</b>${run.level.name}</div><div><b>${clock(run.build.time)}</b>time</div><div><b>${run.build.kills}</b>splashed</div></div>
+      <div class="row">${canRevive ? btn('revive', `${AD_ICON}Watch an ad: back up with half HP`, 'gold') : ''}${btn('retry', 'Retry level', 'main')}${btn('play', 'New run')}${btn('quit', 'Title')}</div></div>`);
   }
 
   won(run: Run, save: Save, record: boolean): void {
     const by = Object.entries(run.build.damageBy) as [WeaponId, number][];
     const favourite = by.sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'pichkari';
     const stat = (value: string, name: string): string => `<div><b>${value}</b>${name}</div>`;
-    this.put('won', `<div class="sheet"><h2>Bura na mano, Holi hai!</h2><p class="sub">SAFEDI 9000 is a fountain now, and the whole world has its colour back.</p>
+    this.put('won', `<div class="sheet"><h2>The colours are back!</h2><p class="sub">SAFEDI 9000 is a fountain now, and everyone is dancing.</p>
       <div class="stats three">${stat(clock(run.build.time), record ? 'new best time!' : 'total time')}${stat(clock(save.best.time ?? run.build.time), 'best time')}
-      ${stat(String(run.build.kills), 'kids coloured')}${stat(`${Math.round(run.painted * 100)}%`, 'factory painted by you')}${stat(String(run.build.xpLevel + 1), 'power reached')}</div>
+      ${stat(String(run.build.kills), 'splashed')}${stat(`${Math.round(run.painted * 100)}%`, 'factory painted by you')}${stat(String(run.build.xpLevel + 1), 'power reached')}</div>
       <p class="sub" style="margin:12px auto 0">Favourite weapon: <b>${WEAPONS[favourite].name}</b></p>
       <div class="row">${btn('play', 'Play again', 'main')}${btn('quit', 'Title')}</div></div>`);
   }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 
 
 const BOSSES = ['bunty', 'dj', 'professor', 'chachi', 'safedi'];
@@ -41,8 +41,31 @@ const beat = (page: Page): Promise<void> => page.evaluate(() => {
   run.bossBeaten();
 });
 
+/** Pretends the site has ads. Each one opens, pauses the game as the Bridge does, and ends with `result`. */
+const withAds = (page: Page, result: 'closed' | 'rewarded'): Promise<void> => page.evaluate((end) => {
+  const b = (window as any).bridge;
+  const emit = (...args: unknown[]): void => b.platform._platformBridge.emit(...args);
+  const log: string[] = ((window as any).ads = []);
+  const show = (event: string) => (placement: string): void => {
+    log.push(placement);
+    setTimeout(() => { emit(event, 'opened'); emit(b.EVENT_NAME.PAUSE_STATE_CHANGED, true); }, 50);
+    setTimeout(() => {
+      if (end === 'rewarded') emit(event, 'rewarded');
+      emit(event, 'closed');
+      emit(b.EVENT_NAME.PAUSE_STATE_CHANGED, false);
+    }, 700);
+  };
+  // Configurable, because the Bridge hands its modules out through a Proxy that may not alter fixed properties.
+  Object.defineProperties(b.advertisement, {
+    isInterstitialSupported: { configurable: true, value: true }, isRewardedSupported: { configurable: true, value: true },
+    showInterstitial: { configurable: true, value: show(b.EVENT_NAME.INTERSTITIAL_STATE_CHANGED) }, showRewarded: { configurable: true, value: show(b.EVENT_NAME.REWARDED_STATE_CHANGED) },
+  });
+}, result);
+const ads = (page: Page): Promise<string[]> => page.evaluate(() => (window as any).ads);
+const lose = (page: Page): Promise<void> => page.evaluate(() => (window as any).__game.run.lose('Chhotu'));
+
 test('title, first move and automatic fire', async ({ page }) => {
-  await expect(page.getByRole('heading', { name: 'Rang Gang' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Splat Gang' })).toBeVisible();
   await start(page);
   await expect(page.locator('.hint')).toContainText('You shoot automatically');
   const x = await page.evaluate(() => (window as any).__game.run.player.x);
@@ -116,6 +139,9 @@ test('pause during a boss really stops it', async ({ page }) => {
   await start(page);
   await toBoss(page);
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  await expect(screen(page, 'pause')).toHaveCount(0);
+  await page.keyboard.press('KeyP');
   await expect(screen(page, 'pause')).toBeVisible();
   const time = (): Promise<number> => page.evaluate(() => (window as any).__game.run.time);
   const before = await time();
@@ -142,6 +168,7 @@ test('mute and settings survive a reload', async ({ page }) => {
   await expect(page.locator('[data-act="mute"]')).toHaveText('Sound: off');
   await press(page, 'settings');
   await page.locator('[data-set="calm"]').check();
+  await page.waitForTimeout(600);
   await page.reload();
   await expect(page.locator('[data-act="mute"]')).toHaveText('Sound: off');
   expect(await page.evaluate(() => (window as any).__game.save.settings.calm)).toBe(true);
@@ -154,7 +181,7 @@ test('beat a boss, shop, pick a helper, play on, reload and continue', async ({ 
   await expect(page.locator('.card')).toHaveCount(3, { timeout: 8000 });
   await page.locator('.card').first().click();
   await expect(screen(page, 'shop')).toBeVisible();
-  await page.evaluate(() => { const g = (window as any).__game; g.run.build.coins = 40; g.screens.shop(g.run); });
+  await page.evaluate(() => { const g = (window as any).__game; g.run.build.coins = 40; g.screens.shop(g.run, 0); });
   await page.locator('.card').first().click();
   await expect(page.locator('.card').first()).toContainText('Sold!');
   await press(page, 'leaveShop');
@@ -162,6 +189,7 @@ test('beat a boss, shop, pick a helper, play on, reload and continue', async ({ 
   await press(page, 'go');
   await expect.poll(() => page.evaluate(() => (window as any).__game.run.levelIndex)).toBe(1);
   const saved = await page.evaluate(() => (window as any).__game.run.snapshot);
+  await page.waitForTimeout(600);
   await page.keyboard.press('KeyE');
   await expect.poll(() => page.evaluate(() => (window as any).__game.run.helperUsed)).toBe(true);
 
@@ -172,7 +200,7 @@ test('beat a boss, shop, pick a helper, play on, reload and continue', async ({ 
 });
 
 test('a broken save is ignored', async ({ page }) => {
-  await page.evaluate(() => localStorage.setItem('rang-gang-save', '{"version":1,"progress":{"level":99}}'));
+  await page.evaluate(() => (window as any).bridge.storage.set(['splat-gang-save'], ['{"version":1,"progress":{"level":99}}']));
   await page.reload();
   await expect(page.locator('[data-act="play"]')).toBeVisible();
   await expect(page.locator('[data-act="continue"]')).toHaveCount(0);
@@ -198,16 +226,120 @@ test('win: rainbow, dance, results and best time', async ({ page }) => {
   await toBoss(page, 4);
   await beat(page);
   await expect.poll(() => phase(page), { timeout: 8000 }).toBe('ending');
-  await expect(screen(page, 'won')).toContainText('Bura na mano, Holi hai!', { timeout: 14_000 });
+  await expect(screen(page, 'won')).toContainText('The colours are back!', { timeout: 14_000 });
   expect(await page.evaluate(() => (window as any).__game.save.best.time)).not.toBeNull();
   await press(page, 'play');
   await expect.poll(() => phase(page)).toBe('wave');
 });
 
-for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
-  const touch = Math.min(size.width, size.height) < 500;
+test('a beaten level is kept when the page closes in the shop', async ({ page }) => {
+  await start(page);
+  await toBoss(page);
+  await beat(page);
+  await page.locator('.card').first().click({ timeout: 8000 });
+  await expect(screen(page, 'shop')).toBeVisible();
+  await page.waitForTimeout(600);
+  await page.reload();
+  await expect(page.locator('[data-act="continue"]')).toContainText('Level 2');
+});
+
+test('ads come at breaks, and the next attempt waits for them', async ({ page }) => {
+  await withAds(page, 'closed');
+  await start(page);
+  expect(await ads(page)).toEqual([]);
+  await lose(page);
+  await press(page, 'retry');
+  await page.waitForTimeout(300);
+  await expect(screen(page, 'lost')).toBeVisible();
+  await expect.poll(() => phase(page)).toBe('wave');
+  expect(await ads(page)).toEqual(['level_failed']);
+  const time = await page.evaluate(() => (window as any).__game.run.time);
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.time)).toBeGreaterThan(time);
+});
+
+test('a watched ad brings you back once, in the same fight', async ({ page }) => {
+  await withAds(page, 'rewarded');
+  await start(page);
+  await toBoss(page);
+  await lose(page);
+  await expect(page.locator('[data-act="revive"]')).toContainText('Watch an ad');
+  await press(page, 'revive');
+  await expect.poll(() => phase(page)).toBe('boss');
+  expect(await page.evaluate(() => (window as any).__game.run.player.hp)).toBeGreaterThan(30);
+  await expect(page.locator('#hud')).toBeVisible();
+  await lose(page);
+  await expect(screen(page, 'lost')).toBeVisible();
+  await expect(page.locator('[data-act="revive"]')).toHaveCount(0);
+});
+
+test('an ad closed early gives nothing', async ({ page }) => {
+  await withAds(page, 'closed');
+  await start(page);
+  await lose(page);
+  await press(page, 'revive');
+  await page.waitForTimeout(1000);
+  expect(await phase(page)).toBe('lost');
+  await expect(page.locator('[data-act="retry"]')).toBeEnabled();
+});
+
+test('the shop pays coins for one ad', async ({ page }) => {
+  await withAds(page, 'rewarded');
+  await start(page);
+  await toBoss(page);
+  await beat(page);
+  await page.locator('.card').first().click({ timeout: 8000 });
+  const coins = (): Promise<number> => page.evaluate(() => (window as any).__game.run.build.coins);
+  const before = await coins();
+  await press(page, 'coinAd');
+  await expect.poll(coins).toBe(before + 8);
+  await expect(page.locator('[data-act="coinAd"]')).toHaveCount(0);
+});
+
+test('without ads on the site nothing offers one', async ({ page }) => {
+  await start(page);
+  await lose(page);
+  await expect(screen(page, 'lost')).toBeVisible();
+  await expect(page.locator('[data-act="revive"]')).toHaveCount(0);
+});
+
+test('music plays, and the site can pause and mute the game', async ({ page }) => {
+  await start(page);
+  const state = (): Promise<string> => page.evaluate(() => (window as any).__game.audio.ctx.state);
+  const track = (): Promise<string | undefined> => page.evaluate(() => (window as any).__game.music.playing?.name);
+  const send = (event: string, value: boolean): Promise<void> => page.evaluate(([e, v]) => {
+    const b = (window as any).bridge;
+    b.platform._platformBridge.emit(b.EVENT_NAME[e as string], v);
+  }, [event, value] as const);
+  await expect.poll(track).toBe('music-1');
+  await expect.poll(state).toBe('running');
+  await send('AUDIO_STATE_CHANGED', false);
+  await expect.poll(state).toBe('suspended');
+  // A click must not bring sound back while the site is muted.
+  await page.keyboard.press('KeyD');
+  await page.waitForTimeout(200);
+  expect(await state()).toBe('suspended');
+  await send('AUDIO_STATE_CHANGED', true);
+  await expect.poll(state).toBe('running');
+
+  await send('PAUSE_STATE_CHANGED', true);
+  const time = (): Promise<number> => page.evaluate(() => (window as any).__game.run.time);
+  await expect.poll(state).toBe('suspended');
+  const before = await time();
+  await page.waitForTimeout(400);
+  expect(await time()).toBe(before);
+  await send('PAUSE_STATE_CHANGED', false);
+  await expect.poll(time).toBeGreaterThan(before);
+  await expect.poll(state).toBe('running');
+  await toBoss(page);
+  await expect.poll(track).toBe('music-1-boss');
+});
+
+for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }, { width: 768, height: 1024 }, { width: 720, height: 720 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+  const tablet = size.width === 768;
+  const touch = tablet || Math.min(size.width, size.height) < 500;
+  const { userAgent } = tablet ? devices['iPad Pro 11'] : devices['Pixel 7'];
   test.describe(`${size.width} x ${size.height}`, () => {
-    test.use({ viewport: size, hasTouch: touch, isMobile: touch });
+    test.use({ viewport: size, hasTouch: touch, isMobile: touch, ...(touch && { userAgent }) });
     test('controls and panels fit and work', async ({ page }) => {
       await press(page, 'play');
       const fits = async (selector: string, min = 0): Promise<void> => {
@@ -224,6 +356,10 @@ for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { 
       await page.evaluate(() => { (window as any).__game.run.helper = 'bunty'; });
       await expect(page.locator('.act.helper')).toBeVisible();
       await fits('#hud button', 64);
+      // Touch controls on touch screens only, key names on computers only.
+      expect(await page.locator('.act.blast').evaluate((n) => getComputedStyle(n).pointerEvents)).toBe(touch ? 'auto' : 'none');
+      await expect(page.locator('.act.blast small')).toHaveText(touch ? 'BLAST' : 'SPACE');
+      await expect(page.locator('.hint')).toContainText(touch ? 'Drag' : 'WASD');
       if (touch) {
         // Real touches through the browser: drag to move with one finger, blast with another.
         const cdp = await page.context().newCDPSession(page);

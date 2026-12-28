@@ -34,12 +34,14 @@ export class Hud {
         e.preventDefault();
         e.stopPropagation();
         input.onFirst();
-        if (e.pointerType !== 'mouse') input.touched = true;
         act();
       });
     };
-    tap('blast', () => input.press('blast'));
-    tap('helper', () => input.press('helper'));
+    // With a keyboard these two only show what is ready.
+    if (input.touch) {
+      tap('blast', () => input.press('blast'));
+      tap('helper', () => input.press('helper'));
+    } else for (const name of ['blast', 'helper']) this.el[name]!.tabIndex = -1;
     this.el['pause']!.addEventListener('click', onPause);
   }
 
@@ -113,14 +115,14 @@ export class Hud {
     const cool = `${((p.blastCd / PLAYER.blast.cooldown) * 100).toFixed(0)}%`;
     if (p.blastCd > 0) this.blastUsed = true;
     this.set('cool', cool, (n) => n.style.setProperty('--k', cool));
-    this.text('blastKey', input.touched ? 'BLAST' : 'SPACE');
+    this.text('blastKey', input.touch ? 'BLAST' : 'SPACE');
     // Until the first blast, the button asks to be pressed once things get busy.
     const nudge = !this.blastUsed && run.phase === 'wave' && run.phaseTime > 14;
     this.set('nudge', String(nudge), (n) => n.classList.toggle('nudge', nudge), 'blast');
 
     this.show('helper', !!run.helper);
     if (run.helper) {
-      this.text('helperName', input.touched ? BOSSES[run.helper].helperName : `E: ${BOSSES[run.helper].helperName}`);
+      this.text('helperName', input.touch ? BOSSES[run.helper].helperName : `E: ${BOSSES[run.helper].helperName}`);
       this.set('used', String(run.helperUsed), (n) => n.classList.toggle('used', run.helperUsed), 'helper');
     }
 
@@ -128,7 +130,7 @@ export class Hud {
     const hint = run.levelIndex === 0 && run.phase === 'wave' && run.phaseTime > 0.6 && run.phaseTime < 12 && this.moved < 2;
     this.show('hint', hint);
     if (hint) {
-      const how = input.touched ? 'Drag anywhere on the screen' : 'WASD, arrows, or hold the mouse';
+      const how = input.touch ? 'Drag anywhere on the screen' : 'WASD, arrows, or hold the mouse';
       this.set('hint', how, (n) => (n.innerHTML = `Move! You shoot automatically.<em>${how}</em>`));
     }
 

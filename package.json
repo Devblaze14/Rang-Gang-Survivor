@@ -1,11 +1,13 @@
 {
-  "name": "rang-gang",
-  "version": "1.0.0",
+  "name": "splat-gang",
+  "version": "1.1.0",
   "private": true,
-  "description": "Rang Gang: Holi Survivor. A 2D survivor game where painted ground is your health and your weapon.",
+  "description": "Splat Gang: Colour Survivor. A 2D survivor game where painted ground is your health and your weapon.",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
@@ -17,6 +19,7 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
+    "@playgama/bridge": "^2.5.3",
     "@playwright/test": "1.66.1",
     "@types/node": "^24.0.0",
     "typescript": "7.1.2",

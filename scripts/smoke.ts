@@ -2,15 +2,15 @@
 import { spawn } from 'node:child_process';
 import { chromium } from '@playwright/test';
 
-const server = spawn(process.execPath, ['scripts/serve.ts', 'dist', '4197', '/games/rang-gang/'], { stdio: 'inherit' });
+const server = spawn(process.execPath, ['scripts/serve.ts', 'dist', '4197', '/games/splat-gang/'], { stdio: 'inherit' });
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
 const bad: string[] = [];
 page.on('pageerror', (e) => bad.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') bad.push(m.text()); });
-page.on('request', (r) => { if (!r.url().startsWith('http://localhost:4197/games/rang-gang/') && !r.url().startsWith('data:')) bad.push(`outside: ${r.url()}`); });
+page.on('request', (r) => { if (!r.url().startsWith('http://localhost:4197/games/splat-gang/') && !r.url().startsWith('data:')) bad.push(`outside: ${r.url()}`); });
 page.on('response', (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
-await page.goto('http://localhost:4197/games/rang-gang/');
+await page.goto('http://localhost:4197/games/splat-gang/');
 await page.locator('[data-act="play"]').click();
 await page.keyboard.down('KeyD');
 await page.waitForTimeout(5000);

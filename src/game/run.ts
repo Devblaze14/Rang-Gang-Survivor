@@ -85,6 +85,9 @@ export class Run {
   freeReroll = true;
   shop: ShopOffer[] = [];
   lostTo = '';
+  /** A player can get back up once per attempt at a level. */
+  revived = false;
+  private lostIn: { phase: Phase; time: number } | null = null;
   damageTaken = 0;
   events: GameEvent[] = [];
   view = { w: 1110, h: 624 };
@@ -133,6 +136,8 @@ export class Run {
     this.boss = null;
     this.helper = helper;
     this.helperUsed = false;
+    this.revived = false;
+    this.lostIn = null;
     this.freeReroll = true;
     this.train = { state: 'away', t: 6, x: 0, dir: 1 };
     this.spawner = new Spawner();
@@ -228,8 +233,30 @@ export class Run {
 
   lose(cause: string): void {
     this.lostTo = cause;
+    this.lostIn = { phase: this.phase, time: this.phaseTime };
     this.setPhase('lost');
     this.sound('lose');
+  }
+
+  get canRevive(): boolean {
+    return this.phase === 'lost' && !this.revived && this.lostIn !== null;
+  }
+
+  /** Back into the same fight with half the HP, a free blast and a moment of safety. */
+  revive(): void {
+    if (!this.canRevive || !this.lostIn) return;
+    this.revived = true;
+    this.phase = this.lostIn.phase;
+    this.phaseTime = this.lostIn.time;
+    this.player.hp = this.player.stat('maxHp') * 0.5;
+    this.gulalBlast();
+    this.player.blastCd = 0;
+    this.player.inv = 2.5;
+  }
+
+  /** The build a new session continues with once this level's boss is beaten. */
+  nextBuild(): Build {
+    return { ...cloneBuild(this.build), level: this.levelIndex + 1, hp: this.player.hp };
   }
 
   /** Leaves the shop and waits on the level map for a helper choice. */

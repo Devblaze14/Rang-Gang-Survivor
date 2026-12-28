@@ -1,7 +1,7 @@
 # Game design
 
 You are one kid in white with one pichkari. Move and dodge; weapons fire by themselves. Colour everyone, choose
-upgrades, and stop a washing machine from bleaching Holi out of the world.
+upgrades, and stop a washing machine from bleaching the world white.
 
 ## Three ideas
 

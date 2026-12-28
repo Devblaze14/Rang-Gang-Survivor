@@ -6,7 +6,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 const [dir = 'dist', port = '4173', base = '/'] = process.argv.slice(2);
 const root = resolve(dir);
 const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.mp3': 'audio/mpeg', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
 };
 
 createServer(async (req, res) => {

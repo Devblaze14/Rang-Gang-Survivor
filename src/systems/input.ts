@@ -21,13 +21,16 @@ export class Input {
   onPause: () => void = () => {};
   onDigit: (n: number) => void = () => {};
   onFirst: () => void = () => {};
-  /** True once a finger has been used, to show touch hints. */
-  touched = false;
+  /** Touch controls and hints, or keyboard and mouse. */
+  readonly touch: boolean;
 
-  constructor(surface: HTMLElement) {
+  constructor(surface: HTMLElement, touch: boolean) {
+    this.touch = touch;
+    // On a computer a touch screen steers like the mouse, without a joystick.
+    const isMouse = (e: PointerEvent): boolean => !touch || e.pointerType === 'mouse';
     window.addEventListener('keydown', (e) => {
       this.onFirst();
-      if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (e.code === 'KeyP') {
         if (!e.repeat) this.onPause();
         return;
       }
@@ -44,17 +47,16 @@ export class Input {
 
     surface.addEventListener('pointerdown', (e) => {
       this.onFirst();
-      if (e.pointerType === 'mouse') {
+      if (isMouse(e)) {
         if (e.button === 0) this.mouse = { x: e.clientX, y: e.clientY };
         return;
       }
-      this.touched = true;
       if (this.touchId !== null) return;
       this.touchId = e.pointerId;
       this.stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
     });
     window.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'mouse') {
+      if (isMouse(e)) {
         if (this.mouse) this.mouse = { x: e.clientX, y: e.clientY };
         return;
       }
@@ -73,7 +75,7 @@ export class Input {
       }
     });
     const up = (e: PointerEvent): void => {
-      if (e.pointerType === 'mouse') this.mouse = null;
+      if (isMouse(e)) this.mouse = null;
       else if (e.pointerId === this.touchId) {
         this.touchId = null;
         this.stick = null;

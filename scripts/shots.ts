@@ -1,13 +1,14 @@
 /**
  * Takes real screenshots of the test build: `npm run build:e2e && node scripts/shots.ts [out] [name ...]`.
  * Every picture is the game itself, moved to a state and played for a few seconds.
- * `gameplay` makes an animated picture and needs ffmpeg. `social` is the picture shown when the link is shared.
+ * `gameplay` makes an animated picture and needs ffmpeg. `social` is the picture in the README.
+ * The `cover-` shots have the exact sizes the Playgama catalogue asks for.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Page } from '@playwright/test';
+import { chromium, devices, type Page } from '@playwright/test';
 
 const [out = 'docs/screenshots', ...only] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
@@ -16,7 +17,7 @@ const PC = { width: 1280, height: 720 };
 const TALL = { width: 390, height: 844 };
 const WIDE = { width: 844, height: 390 };
 
-interface Shot { name: string; size: { width: number; height: number }; touch?: boolean; go: (p: Page) => Promise<void> }
+interface Shot { name: string; size: { width: number; height: number }; touch?: boolean; scale?: number; go: (p: Page) => Promise<void> }
 
 /** Starts a level with a fitting build and plays `seconds` of it at top speed. */
 const play = (level: number, seconds: number, boss = false, hpShare = 1) => async (p: Page): Promise<void> => {
@@ -78,8 +79,21 @@ const social = (p: Page): Promise<void> => p.evaluate(() => {
   for (const b of document.querySelectorAll<HTMLElement>('#screen button')) b.style.visibility = 'hidden';
 });
 
+/** Only the big logo, above the hero. */
+const cover = async (p: Page): Promise<void> => {
+  await p.addStyleTag({ content: '.menu{display:none!important}.title{align-items:start!important}.logo{margin-top:3vh}.logo h1{font-size:25vmin!important}.logo p{font-size:7vmin!important;margin-top:1.5vmin!important}' });
+};
+
+/** Pretends that rewarded ads are available, to show their buttons. */
+const withAds = (p: Page): Promise<void> => p.evaluate(() => {
+  Object.defineProperty((window as any).bridge.advertisement, 'isRewardedSupported', { configurable: true, value: true });
+});
+
 const SHOTS: Shot[] = [
   { name: 'social', size: { width: 1280, height: 640 }, go: all(wait(1500), social) },
+  { name: 'cover-square', size: { width: 400, height: 400 }, scale: 2, go: all(wait(1500), cover) },
+  { name: 'cover-portrait', size: { width: 432, height: 768 }, scale: 2.5, go: all(wait(1500), cover) },
+  { name: 'cover-landscape', size: { width: 768, height: 432 }, scale: 2.5, go: all(wait(1500), cover) },
   { name: 'title', size: PC, go: wait(1500) },
   { name: 'title-phone', size: TALL, touch: true, go: wait(1500) },
   { name: 'title-phone-wide', size: WIDE, touch: true, go: wait(1500) },
@@ -106,6 +120,15 @@ const SHOTS: Shot[] = [
   { name: 'cards', size: PC, go: all(play(1, 6), cards, wait(300)) },
   { name: 'cards-phone', size: TALL, touch: true, go: all(play(1, 6), cards, wait(300)) },
   { name: 'cards-phone-wide', size: WIDE, touch: true, go: all(play(1, 6), cards, wait(300)) },
+  { name: 'cards-small', size: { width: 320, height: 568 }, touch: true, go: all(play(1, 6), cards, wait(300)) },
+  { name: 'cards-small-wide', size: { width: 568, height: 320 }, touch: true, go: all(play(1, 6), cards, wait(300)) },
+  { name: 'square', size: { width: 720, height: 720 }, go: play(1, 6) },
+  { name: 'shop-ad', size: PC, go: all(withAds, play(1, 2, true, 0.1), phase('beaten', 5), wait(300)) },
+  { name: 'shop-ad-small', size: { width: 320, height: 568 }, touch: true, go: all(withAds, play(1, 2, true, 0.1), phase('beaten', 5), wait(300)) },
+  { name: 'lost-ad', size: PC, go: all(withAds, play(0, 8), phase('lost', 0), wait(1700)) },
+  { name: 'lost-ad-small-wide', size: { width: 568, height: 320 }, touch: true, go: all(withAds, play(0, 8), phase('lost', 0), wait(1700)) },
+  { name: 'how-phone', size: TALL, touch: true, go: all(act('how'), wait(300)) },
+  { name: 'credits', size: PC, go: all(act('credits'), wait(300)) },
   { name: 'shop', size: PC, go: all(play(1, 2, true, 0.1), phase('beaten', 5), wait(300)) },
   { name: 'map', size: PC, go: all(play(2, 2, true, 0.1), phase('beaten', 5), wait(200), act('leaveShop'), wait(300)) },
   { name: 'map-phone-wide', size: WIDE, touch: true, go: all(play(2, 2, true, 0.1), phase('beaten', 5), wait(200), act('leaveShop'), wait(300)) },
@@ -124,12 +147,14 @@ const browser = await chromium.launch({ channel: 'chrome' });
 async function gameplay(): Promise<void> {
   const FPS = 12;
   const LENGTH = Math.round(FPS * 3.2);
-  const frames = mkdtempSync(join(tmpdir(), 'rang-gang-'));
+  const frames = mkdtempSync(join(tmpdir(), 'splat-gang-'));
   const scenes = [[1, 9, false, 1], [3, 14, false, 1], [4, 5, true, 0.3]] as const;
   await Promise.all(scenes.map(async ([level, seconds, boss, share], scene) => {
     const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
     await page.clock.install();
     await page.goto(URL_);
+    await page.locator('[data-act="play"]').waitFor();
+    await page.locator('#loading-overlay').waitFor({ state: 'detached' });
     await page.evaluate(() => document.fonts.ready);
     await play(level, seconds, boss, share)(page);
     await page.clock.pauseAt(Date.now() + 60_000);
@@ -153,11 +178,13 @@ const queue = SHOTS.filter((s) => only.length === 0 || only.includes(s.name));
 const problems: string[] = [];
 await Promise.all(Array.from({ length: 4 }, async () => {
   for (let s = queue.shift(); s; s = queue.shift()) {
-    const context = await browser.newContext({ viewport: s.size, hasTouch: !!s.touch, isMobile: !!s.touch, deviceScaleFactor: s.touch ? 2 : 1 });
+    const context = await browser.newContext({ viewport: s.size, hasTouch: !!s.touch, isMobile: !!s.touch, ...(s.touch && { userAgent: devices['Pixel 7'].userAgent }), deviceScaleFactor: s.scale ?? (s.touch ? 2 : 1) });
     const page = await context.newPage();
     page.on('pageerror', (e) => problems.push(`${s!.name}: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error') problems.push(`${s!.name}: ${m.text()}`); });
     await page.goto(URL_);
+    await page.locator('[data-act="play"]').waitFor();
+    await page.locator('#loading-overlay').waitFor({ state: 'detached' });
     await page.evaluate(() => document.fonts.ready);
     await s.go(page).catch((e: Error) => problems.push(`${s!.name}: ${e.message}`));
     await page.screenshot({ path: `${out}/${s.name}.jpg`, type: 'jpeg', quality: 86 });

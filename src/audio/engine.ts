@@ -1,46 +1,115 @@
 import type { Settings } from '../systems/storage.ts';
 
-/** Web Audio set-up shared by music and effects. Everything is synthesised; there are no sound files. */
+const FILES = import.meta.glob<string>('../assets/audio/*.mp3', { eager: true, query: '?url', import: 'default' });
+/** File name without folder and ending → address. */
+const URLS = new Map(Object.entries(FILES).map(([path, url]) => [path.replace(/^.*\/|\.mp3$/g, ''), url]));
+const isMusic = (name: string): boolean => name.startsWith('music-');
+/** Music the player hears first. The other tracks arrive while they play. */
+const FIRST_MUSIC = ['music-menu', 'music-1'];
+/** Decoded music is large, so only the latest tracks stay in memory. */
+const KEEP_TRACKS = 3;
+
+/** Sound files and the Web Audio set-up shared by music and effects. */
 export class AudioEngine {
   ctx: AudioContext | null = null;
   music!: GainNode;
   effects!: GainNode;
-  noise!: AudioBuffer;
+  /** Effect name → its recorded variants. */
+  readonly clips = new Map<string, AudioBuffer[]>();
+  private readonly packed = new Map<string, ArrayBuffer>();
+  private readonly tracks = new Map<string, AudioBuffer>();
+  private readonly decoding = new Set<string>();
+  // Decodes before the first click, when a normal context is not allowed yet.
+  private readonly decoder = new OfflineAudioContext(1, 1, 44_100);
   private duck = 1;
   private settings: Settings;
+  /** Reasons to be silent. Sound runs only while there are none. */
+  private readonly silence = new Set<string>();
 
   constructor(settings: Settings) {
     this.settings = settings;
   }
 
+  /** Loads what the first minutes need. A missing file costs its sound, never the game. */
+  async load(progress: (share: number) => void): Promise<void> {
+    const first = [...URLS.keys()].filter((n) => !isMusic(n) || FIRST_MUSIC.includes(n));
+    let done = 0;
+    await Promise.all(first.map(async (name) => {
+      await this.fetch(name);
+      if (!isMusic(name)) await this.decodeClip(name);
+      progress(++done / first.length);
+    }));
+  }
+
+  async loadRest(): Promise<void> {
+    for (const name of URLS.keys()) if (!this.packed.has(name) && isMusic(name)) await this.fetch(name);
+  }
+
+  private async fetch(name: string): Promise<void> {
+    try {
+      const answer = await fetch(URLS.get(name)!);
+      if (answer.ok) this.packed.set(name, await answer.arrayBuffer());
+    } catch {
+      // Stays silent.
+    }
+  }
+
+  private async decodeClip(name: string): Promise<void> {
+    const data = this.packed.get(name);
+    if (!data) return;
+    this.packed.delete(name);
+    try {
+      const clip = await this.decoder.decodeAudioData(data);
+      const id = name.replace(/-\d+$/, '');
+      this.clips.set(id, [...(this.clips.get(id) ?? []), clip]);
+    } catch {
+      // Stays silent.
+    }
+  }
+
+  /** The decoded track, or null while it is still on its way. */
+  track(name: string): AudioBuffer | null {
+    const ready = this.tracks.get(name);
+    if (ready) return ready;
+    const data = this.packed.get(name);
+    if (data && !this.decoding.has(name)) {
+      this.decoding.add(name);
+      // Decoding empties the buffer it is given, so it gets a copy.
+      this.decoder.decodeAudioData(data.slice(0)).then((buffer) => {
+        this.tracks.set(name, buffer);
+        const [oldest] = this.tracks.keys();
+        if (this.tracks.size > KEEP_TRACKS && oldest) this.tracks.delete(oldest);
+      }, () => this.packed.delete(name)).finally(() => this.decoding.delete(name));
+    }
+    return null;
+  }
+
   /** Browsers only allow sound after a click, key or touch. */
   start(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume();
+      this.refresh();
       return;
     }
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -14;
+    limiter.threshold.value = -12;
     limiter.ratio.value = 8;
     limiter.connect(ctx.destination);
     this.music = ctx.createGain();
     this.effects = ctx.createGain();
     this.music.connect(limiter);
     this.effects.connect(limiter);
-    this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const data = this.noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     this.ctx = ctx;
     this.apply(this.settings);
+    this.refresh();
   }
 
   apply(s: Settings): void {
     this.settings = s;
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.music.gain.setTargetAtTime(s.muted ? 0 : s.music * 0.5 * this.duck, t, 0.06);
-    this.effects.gain.setTargetAtTime(s.muted ? 0 : s.effects * 0.7, t, 0.02);
+    this.music.gain.setTargetAtTime(s.muted ? 0 : s.music * this.duck, t, 0.06);
+    this.effects.gain.setTargetAtTime(s.muted ? 0 : s.effects, t, 0.02);
   }
 
   /** Quieter music behind menus. */
@@ -50,52 +119,17 @@ export class AudioEngine {
     this.apply(this.settings);
   }
 
-  hidden(hidden: boolean): void {
-    if (!this.ctx) return;
-    void (hidden ? this.ctx.suspend() : this.ctx.resume());
+  /** Stops all sound for one `reason` (hidden tab, ad, site muted) until that reason is gone. */
+  silenced(reason: string, on: boolean): void {
+    if (on) this.silence.add(reason);
+    else this.silence.delete(reason);
+    this.refresh();
   }
-}
 
-export interface Tone {
-  type?: OscillatorType;
-  from: number;
-  to?: number;
-  at?: number;
-  time: number;
-  gain: number;
-  attack?: number;
-}
-
-export function tone(ctx: AudioContext, out: AudioNode, o: Tone): void {
-  const t = o.at ?? ctx.currentTime;
-  const osc = ctx.createOscillator();
-  const g = ctx.createGain();
-  osc.type = o.type ?? 'sine';
-  osc.frequency.setValueAtTime(o.from, t);
-  if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t + o.time);
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(o.gain, t + (o.attack ?? 0.004));
-  g.gain.exponentialRampToValueAtTime(0.0001, t + o.time);
-  osc.connect(g).connect(out);
-  osc.start(t);
-  osc.stop(t + o.time + 0.02);
-}
-
-export interface Hiss { at?: number; time: number; gain: number; freq: number; to?: number; q?: number; type?: BiquadFilterType }
-
-export function hiss(ctx: AudioContext, out: AudioNode, noise: AudioBuffer, o: Hiss): void {
-  const t = o.at ?? ctx.currentTime;
-  const src = ctx.createBufferSource();
-  src.buffer = noise;
-  const f = ctx.createBiquadFilter();
-  f.type = o.type ?? 'bandpass';
-  f.Q.value = o.q ?? 1;
-  f.frequency.setValueAtTime(o.freq, t);
-  if (o.to) f.frequency.exponentialRampToValueAtTime(o.to, t + o.time);
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(o.gain, t);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + o.time);
-  src.connect(f).connect(g).connect(out);
-  src.start(t, Math.random() * 0.5);
-  src.stop(t + o.time + 0.02);
+  private refresh(): void {
+    if (!this.ctx) return;
+    const quiet = this.silence.size > 0;
+    if (quiet && this.ctx.state === 'running') void this.ctx.suspend();
+    else if (!quiet && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
 }

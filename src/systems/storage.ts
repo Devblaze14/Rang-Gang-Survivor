@@ -2,6 +2,7 @@ import { STAT_IDS } from '../data/upgrades.ts';
 import { WEAPON_IDS } from '../data/weapons.ts';
 import { LEVELS } from '../data/levels.ts';
 import type { Build } from '../game/types.ts';
+import { platform } from './platform.ts';
 
 export interface Settings {
   music: number;
@@ -19,7 +20,9 @@ export interface Save {
   settings: Settings;
 }
 
-const KEY = 'rang-gang-save';
+const KEY = 'splat-gang-save';
+/** Changes this close together, such as a moving volume slider, are written once. */
+const WRITE_DELAY = 400;
 
 export const emptySave = (): Save => ({
   version: 1,
@@ -29,11 +32,12 @@ export const emptySave = (): Save => ({
 });
 
 /** A damaged or edited save must never crash the game: anything odd falls back to a fresh one. */
-export function parseSave(text: string | null): Save {
+export function parseSave(stored: unknown): Save {
   const fresh = emptySave();
-  if (!text) return fresh;
+  if (!stored) return fresh;
   try {
-    const raw = JSON.parse(text) as Partial<Save>;
+    // Some platforms hand JSON back already parsed.
+    const raw = (typeof stored === 'string' ? JSON.parse(stored) : stored) as Partial<Save>;
     if (raw.version !== 1) return fresh;
     return {
       version: 1,
@@ -56,19 +60,21 @@ function validBuild(b: Build | null | undefined): b is Build {
     && !!b.damageBy;
 }
 
-export function loadSave(): Save {
-  try {
-    return parseSave(localStorage.getItem(KEY));
-  } catch {
-    // Private windows may refuse storage; the game still works without it.
-    return emptySave();
-  }
-}
+export const loadSave = async (): Promise<Save> => parseSave(await platform.read(KEY));
+
+let pending: Save | null = null;
+let timer = 0;
 
 export function writeSave(save: Save): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(save));
-  } catch {
-    // Nothing useful to do: progress simply is not kept.
-  }
+  pending = save;
+  clearTimeout(timer);
+  timer = window.setTimeout(flushSave, WRITE_DELAY);
+}
+
+/** Writes a waiting save at once, for when the page may be about to close. */
+export function flushSave(): void {
+  if (!pending) return;
+  clearTimeout(timer);
+  void platform.write(KEY, JSON.stringify(pending));
+  pending = null;
 }

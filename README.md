@@ -1,17 +1,13 @@
-# Rang Gang: Holi Survivor
+# Splat Gang: Colour Survivor
 
-[![Rang Gang title screen](public/social.jpg)](https://devblaze14.github.io/Rang-Gang-Survivor/)
+![Splat Gang title screen](docs/screenshots/social.jpg)
 
-### ▶ [Play it in your browser](https://devblaze14.github.io/Rang-Gang-Survivor/)
+This branch is the edition for the Playgama catalogue. It is based on the author's earlier game on the `main` branch.
 
-Free, no install and no sign-up. Works on PC and phone.
+Every kid in town is armed with colour. You have one water pump and clean white clothes. Move, dodge, splash
+everyone, grow absurdly powerful, and stop a giant washing machine from bleaching the world white.
 
-[![Test and deploy](https://github.com/Devblaze14/Rang-Gang-Survivor/actions/workflows/deploy.yml/badge.svg)](https://github.com/Devblaze14/Rang-Gang-Survivor/actions/workflows/deploy.yml)
-
-It's Holi morning and every kid in town is armed. You have one pichkari and white clothes. Move, dodge, colour
-everyone, grow absurdly powerful, and stop a giant washing machine from bleaching Holi out of the world.
-
-A 2D survivor game in TypeScript and Canvas 2D, with no runtime libraries. All its art and sound are made by code while you play.
+A 2D survivor game in TypeScript and Canvas 2D, with the Playgama Bridge as its only runtime library. All its art is drawn by code while you play; its sound is mixed from CC0 recordings.
 
 ![Gameplay: the bazaar, the railway and the final boss](docs/screenshots/gameplay.webp)
 
@@ -39,9 +35,9 @@ one continuous run of roughly ten minutes. If you are fully coloured you can ret
 | Gulal Blast: clears shots, pushes everyone back | Space | Big pink button |
 | Call helper | E | Yellow button |
 | Choose an upgrade | Click, or 1 / 2 / 3 | Tap |
-| Pause | Esc or P | Top-right button |
+| Pause | P | Top-right button |
 
-Portrait and landscape both work. Settings has volume, vibration, and less shaking and flashing.
+Portrait, landscape and square windows all work. If you are splashed out, you can watch an ad once per attempt to get back up; nothing in the game needs one. Settings has volume, vibration, and less shaking and flashing.
 
 | Portrait play | Pick one of three | Final boss |
 |:---:|:---:|:---:|
@@ -102,13 +98,6 @@ Kids with crowns are elites: tougher, and they drop a chest with a free upgrade.
 
 </details>
 
-## Holi background
-
-People often [wear white so the colours show](https://www.cathaypacific.com/cx/en_CN/inspiration/travel/holi-indias-spring-awakening.html).
-[Powder, water, dhol, gujiya and thandai](https://www.incredibleindia.gov.in/en/festivals-and-events/holi) are part of the festival, and
-["Bura na mano, Holi hai"](https://amp.scmp.com/lifestyle/article/3002448/holi-explained-indias-festival-colours-all-about-fun-freedom-and) means
-"don't be offended, it's Holi". The bosses, weapons and paint rules are invented. More in [Festival notes](docs/FESTIVAL_NOTES.md).
-
 ## Run it
 
 Needs Node 22.12 or newer.
@@ -130,8 +119,7 @@ npm run build:e2e && npm run e2e     # browser tests, using installed Chrome
 
 ## Hosting
 
-Every push to `main` is tested, built and published to GitHub Pages by `.github/workflows/deploy.yml`.
-In a fork, first set **Settings → Pages → Source** to **GitHub Actions**. The build uses relative paths, so `dist/` also works on any other static host, such as itch.io or Netlify.
+The build uses relative paths, so `dist/` also works on any other static host, such as itch.io or Netlify.
 
 ## How it is built
 
@@ -146,27 +134,24 @@ random source, so whole games run in tests. See [Architecture](docs/ARCHITECTURE
 │  ├─ game/         rules: run, combat, weapons, projectiles, spawner, territory, helpers …
 │  ├─ bosses/       one state machine per boss
 │  ├─ render/       world, characters, bosses, effects, HUD, screens
-│  ├─ audio/        synthesised music and sound effects
-│  ├─ systems/      input, storage, seeded random, title demo
-│  └─ assets/fonts/ Baloo 2 and Nunito, with licences
+│  ├─ audio/        plays the music and sound effects
+│  ├─ systems/      platform (ads, saves, pause), input, storage, seeded random, title demo
+│  └─ assets/       recordings, and the fonts Baloo 2 and Nunito with licences
 ├─ tests/           unit tests and the autopilot
 ├─ e2e/             browser tests
-├─ scripts/         balance check, screenshots, frame times, test server
+├─ scripts/         balance check, screenshots, frame times, test server, audio mixing
 ├─ docs/            architecture, design, festival notes, screenshots
-├─ public/          favicon, share picture and font licences
+├─ public/          favicon, Bridge settings and licences
 └─ .github/         test and deploy workflow
 ```
 
 ## Known limits
 
 - Balance was tuned with an autopilot, not with a group of players.
+- The new sound was checked by measurement, not yet by ear.
 - Phone play was tested in Chrome's phone emulation, not on a real phone.
-
-## AI tools used
-
-Claude Code (Anthropic) wrote the code, art, sound and documentation from the author's design brief.
 
 ## Credits and licence
 
 Made by Nikhil Kumar Singh.
-Fonts: Baloo 2 and Nunito, SIL Open Font License. Details in [CREDITS.md](CREDITS.md). Code: [MIT](LICENSE).
+Fonts: Baloo 2 and Nunito, SIL Open Font License. Recordings: CC0. Playgama Bridge: LGPL-3.0. Details in [CREDITS.md](CREDITS.md). Code: [MIT](LICENSE).

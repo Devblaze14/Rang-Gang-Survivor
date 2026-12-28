@@ -39,6 +39,13 @@ between steps for screens faster than 60 Hz.
 | Beat clock | `Run` counts beats at the level's tempo. DJ Dhamaka and the Dhol Drum act on it, and the music scheduler is pulled onto it. |
 | `draw.ts` | `sprite()` draws a figure once to an offscreen canvas; frames only stamp and squash it. |
 
+## The platform
+
+`boot.ts` starts the Playgama Bridge first, then loads the game, and reports it ready once the title is on screen.
+`systems/platform.ts` is the only file that talks to the Bridge: device type, saves, pause and mute requests, level
+messages and ads. Every call survives a Bridge that is missing or fails, so the game also runs on a plain web server.
+Ads appear only at breaks (a lost level, the way to the next level, a new game) or when the player presses a button marked with the ad symbol.
+
 ## Phones
 
 Pixel ratio is capped at 1.5, particles at 180, enemies at 75, and the paint layer is half size.
@@ -47,8 +54,8 @@ Pixel ratio is capped at 1.5, particles at 180, enemies at 75, and the paint lay
 
 | Command | What it covers |
 |---|---|
-| `npm test` | Upgrades, weapons, spawner, territory, bosses, helpers, balance guards |
+| `npm test` | Upgrades, weapons, spawner, territory, bosses, helpers, getting back up, balance guards |
 | `npm run balance` | 40 full games by the autopilot in worker threads, plus 10 that stand still |
-| `npm run build:e2e && npm run e2e` | The real game in Chrome from a sub-folder: win, lose, retry, pause, saves, every card, every boss phase, touch, four screen sizes, no console errors, no outside requests |
+| `npm run build:e2e && npm run e2e` | The real game in Chrome from a sub-folder: win, lose, retry, pause, saves, every card, every boss phase, touch, ads, eight screen sizes, no console errors, no outside requests |
 
 `build:e2e` exposes the game object on `window` for those tests. The normal build does not contain that line.
