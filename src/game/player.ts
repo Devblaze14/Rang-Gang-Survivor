@@ -1,3 +1,4 @@
+import { HEROES, type HeroDef } from '../data/heroes.ts';
 import type { Obstacle, Rect } from '../data/levels.ts';
 import { PLAYER } from '../data/player.ts';
 import { statValue, type StatId } from '../data/upgrades.ts';
@@ -23,15 +24,18 @@ export class Player {
   stillFor = 0;
   weapons: OwnedWeapon[];
   readonly build: Build;
+  readonly hero: HeroDef;
 
   constructor(build: Build) {
     this.build = build;
+    this.hero = HEROES[build.hero];
     this.hp = build.hp;
     this.weapons = build.weapons.map((w) => ({ ...w, cd: 0.2, angle: 0 }));
   }
 
   stat(id: StatId): number {
-    return statValue(id, this.build.stats[id]);
+    const value = statValue(id, this.build.stats[id]);
+    return id === 'maxHp' ? value + this.hero.hp : id === 'speed' ? value * this.hero.speed : value;
   }
 
   get attackSpeed(): number {
@@ -58,10 +62,10 @@ export class Player {
     const len = Math.hypot(input.x, input.y);
     const push = Math.min(1, len);
     let speed = this.stat('speed') * push;
-    if (this.onPink) speed *= PLAYER.pinkSpeed;
-    if (this.onEnemyPaint) speed *= PLAYER.enemyPaintSpeed;
+    if (this.onPink) speed *= this.hero.pinkSpeed;
+    if (this.onEnemyPaint && this.hero.id !== 'bubbles') speed *= PLAYER.enemyPaintSpeed;
 
-    let grip = 16;
+    let { grip } = this.hero;
     for (const p of puddles) {
       if (Math.hypot(p.x - this.x, p.y - this.y) > p.r) continue;
       if (p.kind === 'slippery') grip = 1.8;

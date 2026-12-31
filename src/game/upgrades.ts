@@ -1,6 +1,6 @@
 import { PLAYER } from '../data/player.ts';
 import { STAT_IDS, STATS } from '../data/upgrades.ts';
-import { MAX_WEAPON_LEVEL, WEAPON_IDS } from '../data/weapons.ts';
+import { FUSION_IDS, FUSIONS, isFusion, MAX_WEAPON_LEVEL, WEAPON_IDS, type FusionId } from '../data/weapons.ts';
 import type { Rng } from '../systems/rng.ts';
 import type { Build, Card, ShopOffer } from './types.ts';
 
@@ -13,10 +13,16 @@ export function availableStats(build: Build): StatCard[] {
   }));
 }
 
+/** Fusions whose two parts are both gold. */
+export const availableFusions = (build: Build): FusionId[] =>
+  FUSION_IDS.filter((id) => FUSIONS[id].every((part) => build.weapons.some((w) => w.id === part && w.level >= MAX_WEAPON_LEVEL)));
+
 export function availableWeapons(build: Build): WeaponCard[] {
   const full = build.weapons.length >= PLAYER.slots;
   const cards: WeaponCard[] = [];
+  const melted = new Set(build.weapons.flatMap((w) => (isFusion(w.id) ? FUSIONS[w.id] : [])));
   for (const weapon of WEAPON_IDS) {
+    if (melted.has(weapon)) continue;
     const owned = build.weapons.find((w) => w.id === weapon);
     if (owned ? owned.level < MAX_WEAPON_LEVEL : !full) {
       cards.push({ type: 'weapon', weapon, level: (owned?.level ?? 0) + 1 });
@@ -27,11 +33,13 @@ export function availableWeapons(build: Build): WeaponCard[] {
 
 const take = <T>(rng: Rng, from: T[]): T | undefined => from.splice(rng.int(from.length), 1)[0];
 
-/** Three different cards: at least one stat and one weapon while any are left. */
+/** Three different cards: a fusion if one is ready, then at least one stat and one weapon while any are left. */
 export function rollCards(rng: Rng, build: Build): Card[] {
   const stats = availableStats(build);
   const weapons = availableWeapons(build);
   const cards: Card[] = [];
+  const fusions = availableFusions(build);
+  if (fusions.length > 0) cards.push({ type: 'fusion', weapon: rng.pick(fusions) });
   const stat = take(rng, stats);
   const weapon = take(rng, weapons);
   if (stat) cards.push(stat);

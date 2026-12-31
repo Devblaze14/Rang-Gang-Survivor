@@ -2,7 +2,7 @@ import { Safedi9000 } from '../bosses/safedi9000.ts';
 import { DjDhamaka } from '../bosses/djDhamaka.ts';
 import { BOSSES } from '../data/bosses.ts';
 import { PLAYER, xpForLevel } from '../data/player.ts';
-import { WEAPONS } from '../data/weapons.ts';
+import { isFusion, WEAPONS } from '../data/weapons.ts';
 import type { Run } from '../game/run.ts';
 import type { Input } from '../systems/input.ts';
 import { iconUrl } from './icons.ts';
@@ -20,7 +20,7 @@ export class Hud {
     root.innerHTML = `
       <div class="xp"><i data-e="xp"></i></div><div class="lvl" data-e="lvl"></div>
       <div class="tl"><div class="hp" data-e="hpBox"><i data-e="hp"></i><b data-e="hpText"></b></div><div class="slots" data-e="slots"></div></div>
-      <div class="mid"><div class="clock" data-e="clock"></div><div class="where" data-e="where"></div></div>
+      <div class="mid"><div class="clock" data-e="clock"></div><div class="where" data-e="where"></div><div class="event" data-e="event" hidden></div></div>
       <div class="tr"><div class="coins"><img src="${iconUrl('coin')}" alt="Coins"><span data-e="coins"></span></div>
         <button class="pause" data-e="pause" aria-label="Pause"><span></span></button></div>
       <div class="boss" data-e="boss" hidden><div class="name" data-e="bossName"></div><div class="bar"><i data-e="bossHp"></i></div><div class="note" data-e="bossNote"></div></div>
@@ -84,7 +84,7 @@ export class Hud {
       n.innerHTML = Array.from({ length: PLAYER.slots }, (_, i) => {
         const w = p.weapons[i];
         return w
-          ? `<div class="slot${w.level >= 4 ? ' gold' : ''}"><img src="${iconUrl(w.id, w.level >= 4)}" alt="${WEAPONS[w.id].name}"><s>${w.level}</s></div>`
+          ? `<div class="slot${w.level >= 4 ? ' gold' : ''}"><img src="${iconUrl(w.id, w.level >= 4)}" alt="${WEAPONS[w.id].name}"><s>${isFusion(w.id) ? '+' : w.level}</s></div>`
           : '<div class="slot empty"></div>';
       }).join('');
     });
@@ -92,6 +92,13 @@ export class Hud {
     const left = Math.ceil(run.timeLeft);
     this.text('clock', run.phase === 'wave' ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '');
     this.text('where', `${run.levelIndex + 1}. ${run.level.name}`);
+
+    const now = run.streets.now;
+    this.show('event', !!now);
+    if (now) {
+      const sec = `${Math.ceil(now.dur - now.t)} s`;
+      this.text('event', now.kind === 'chase' ? `Catch the balloon! ${sec}` : now.kind === 'square' ? `Paint the square! ${sec}` : `Rush hour! ${sec}`);
+    }
 
     const boss = run.phase === 'boss' ? run.boss : null;
     this.show('boss', !!boss);
@@ -128,7 +135,10 @@ export class Hud {
 
     if (Math.hypot(p.vx, p.vy) > 60) this.moved += dt;
     const hint = run.levelIndex === 0 && run.phase === 'wave' && run.phaseTime > 0.6 && run.phaseTime < 12 && this.moved < 2;
-    this.show('hint', hint);
+    // The loop is shown once the first upgrade is behind you, until you close one.
+    const teach = !hint && run.levelIndex === 0 && run.phase === 'wave' && run.phaseTime > 16 && run.phaseTime < 34 && run.loop.closed === 0 && !run.streets.now;
+    this.show('hint', hint || teach);
+    if (teach) this.set('hint', 'loop', (n) => (n.innerHTML = 'Run a circle around them!<em>Close your white trail to splash everyone inside</em>'));
     if (hint) {
       const how = input.touch ? 'Drag anywhere on the screen' : 'WASD, arrows, or hold the mouse';
       this.set('hint', how, (n) => (n.innerHTML = `Move! You shoot automatically.<em>${how}</em>`));

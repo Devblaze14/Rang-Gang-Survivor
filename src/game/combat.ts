@@ -1,9 +1,11 @@
 import { ENEMIES } from '../data/enemies.ts';
+import { RULES } from '../data/heroes.ts';
 import { PALETTE } from '../data/palette.ts';
 import { PLAYER } from '../data/player.ts';
 import type { WeaponId } from '../data/weapons.ts';
 import { dropLoot } from './pickups.ts';
 import type { Run } from './run.ts';
+import { GROUND } from './territory.ts';
 import type { BossPart, Enemy, Target } from './types.ts';
 
 export interface HitOptions {
@@ -62,6 +64,7 @@ export function defeat(run: Run, e: Enemy): void {
   if (!e.alive) return;
   e.alive = false;
   run.build.kills++;
+  if (run.build.hero === 'bijli' && run.territory.at(e.x, e.y) === GROUND.pink) run.player.blastCd = Math.max(0, run.player.blastCd - RULES.recharge);
   run.paintPink(e.x, e.y, 26 + e.r);
   run.emit({ t: 'defeat', x: e.x, y: e.y, r: e.r, kind: e.kind, color: ENEMIES[e.kind].color, elite: e.elite });
   run.sound(e.r > 26 ? 'bigBurst' : 'burst');
@@ -69,6 +72,7 @@ export function defeat(run: Run, e: Enemy): void {
     run.emit({ t: 'freeze', ms: 80 });
     run.emit({ t: 'shake', power: 7 });
   }
+  if (e.kind === 'gold') run.streets.win(run, e.x, e.y, 0);
   dropLoot(run, e);
 }
 

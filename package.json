@@ -1,6 +1,6 @@
 {
   "name": "splat-gang",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "description": "Splat Gang: Colour Survivor. A 2D survivor game where painted ground is your health and your weapon.",
   "license": "MIT",

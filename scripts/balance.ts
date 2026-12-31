@@ -4,29 +4,37 @@
  *
  *   npm run balance               40 games
  *   npm run balance -- 80         80 games
+ *   npm run balance -- --heroes   30 games with every hero, compared in one table
  */
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { BOSSES } from '../src/data/bosses.ts';
+import { HERO_IDS, HEROES, type HeroId } from '../src/data/heroes.ts';
 import { LEVELS } from '../src/data/levels.ts';
+import { newBuild } from '../src/game/run.ts';
 import { playGame, type GameResult } from '../tests/autopilot.ts';
 
 const STAND = -1000;
+interface Job { seed: number; hero: HeroId }
 
 if (isMainThread) {
-  const games = Number(process.argv[2] ?? 40);
+  const games = Number(process.argv.slice(2).find((a) => /^\d+$/.test(a)) ?? (process.argv.includes('--heroes') ? 30 : 40));
+  const compare = process.argv.includes('--heroes');
   // Leave some of the machine free.
-  const workers = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
+  const workers = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2)));
   // Negative seeds are the "stand still" games.
-  const queue = [...Array.from({ length: games }, (_, i) => i + 1), ...Array.from({ length: 10 }, (_, i) => STAND - i)];
+  const queue: Job[] = (compare ? HERO_IDS : (['chintu'] as const)).flatMap((hero) => [
+    ...Array.from({ length: games }, (_, i) => ({ seed: i + 1, hero })),
+    ...Array.from({ length: compare ? 4 : 10 }, (_, i) => ({ seed: STAND - i, hero })),
+  ]);
   const results: GameResult[] = [];
   const started = Date.now();
   await Promise.all(Array.from({ length: workers }, () => new Promise<void>((done, fail) => {
     const w = new Worker(new URL(import.meta.url), { workerData: 'player' });
     const next = (): void => {
-      const seed = queue.shift();
-      if (seed === undefined) void w.terminate().then(() => done());
-      else w.postMessage(seed);
+      const job = queue.shift();
+      if (!job) void w.terminate().then(() => done());
+      else w.postMessage(job);
     };
     w.on('message', (r: GameResult) => {
       results.push(r);
@@ -35,12 +43,26 @@ if (isMainThread) {
     w.on('error', fail);
     next();
   })));
-  report(results.filter((r) => r.seed > 0).sort((a, b) => a.seed - b.seed), results.filter((r) => r.seed < 0));
+  if (compare) heroTable(results);
+  else report(results.filter((r) => r.seed > 0).sort((a, b) => a.seed - b.seed), results.filter((r) => r.seed < 0));
   console.log(`\n${results.length} games in ${((Date.now() - started) / 1000).toFixed(0)} s on ${workers} threads`);
 } else if (workerData === 'player') {
-  parentPort!.on('message', (seed: number) => {
-    parentPort!.postMessage(seed > 0 ? playGame(seed) : { ...playGame(-seed, { stand: true, onlyLevel: true }), seed });
+  parentPort!.on('message', ({ seed, hero }: Job) => {
+    const build = newBuild(hero);
+    parentPort!.postMessage(seed > 0 ? playGame(seed, { build }) : { ...playGame(-seed, { build, stand: true, onlyLevel: true }), seed });
   });
+}
+
+function heroTable(all: GameResult[]): void {
+  console.log('Hero         won    levels beaten   median upgrade   loops per game   standing still loses');
+  for (const id of HERO_IDS) {
+    const g = all.filter((r) => r.hero === id && r.seed > 0);
+    const still = all.filter((r) => r.hero === id && r.seed < 0);
+    const mean = (f: (r: GameResult) => number): number => g.reduce((s, r) => s + f(r), 0) / g.length;
+    console.log(`${HEROES[id].name.padEnd(11)} ${`${Math.round(mean((r) => +r.won) * 100)}%`.padStart(4)}   ${mean((r) => r.levels).toFixed(2).padStart(8)}`
+      + `${[...g].map((r) => r.firstUpgrade).sort((a, b) => a - b)[g.length >> 1]!.toFixed(1).padStart(17)} s ${mean((r) => r.loops).toFixed(1).padStart(14)}`
+      + `${`${still.filter((r) => r.levels === 0).length}/${still.length}`.padStart(16)}`);
+  }
 }
 
 function report(games: GameResult[], still: GameResult[]): void {

@@ -5,7 +5,7 @@ import { ProfessorPakkaRang } from '../src/bosses/professor.ts';
 import { Safedi9000 } from '../src/bosses/safedi9000.ts';
 import { TankerChachi } from '../src/bosses/tankerChachi.ts';
 import { BOSSES, safediDamageMultiplier, type BossId } from '../src/data/bosses.ts';
-import { LEVELS } from '../src/data/levels.ts';
+import { OUT, LEVELS } from '../src/data/levels.ts';
 import { callHelper } from '../src/game/helpers.ts';
 import type { Run } from '../src/game/run.ts';
 import { GROUND } from '../src/game/territory.ts';
@@ -141,7 +141,7 @@ describe('Tanker Chachi', () => {
     // Stand behind the carriage so the lane has to cross it.
     const stuck = until(run, () => {
       run.player.x = b.x < a.x + a.w / 2 ? a.x + a.w - 200 : a.x + 200;
-      run.player.y = 1000;
+      run.player.y = run.level.trainY!;
       return b.state === 'stuck';
     });
     expect(stuck).toBe(true);
@@ -151,7 +151,7 @@ describe('Tanker Chachi', () => {
   it('has a hose that stops at pillars', () => {
     const run = toBoss(3);
     const b = run.boss as TankerChachi;
-    const pillar = run.obstacles.find((o) => o.kind === 'pillar' && o.x === 1030 && o.y === 740)!;
+    const pillar = run.obstacles.find((o) => o.kind === 'pillar' && o.x === 1030 + OUT.x && o.y === 740 + OUT.y)!;
     b.x = pillar.x + 300;
     b.y = pillar.y + 20;
     b.hoseAngle = Math.PI;

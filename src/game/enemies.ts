@@ -1,4 +1,5 @@
 import { ELITE, ENEMIES, ENEMY_RADIUS, type EnemyKind } from '../data/enemies.ts';
+import { WORLD } from '../data/levels.ts';
 import { PALETTE } from '../data/palette.ts';
 import { hurtPlayer } from './combat.ts';
 import { angleDiff, dist, resolveObstacles } from './geometry.ts';
@@ -69,7 +70,7 @@ export function updateEnemies(run: Run, dt: number): void {
     const d = Math.hypot(dx, dy) || 1;
     e.cd -= dt * slow;
     behave(run, e, dt, dx / d, dy / d, d, slow);
-    if (e.alive && e.lift === 0 && d < e.r * 0.85 + pl.r) hurtPlayer(run, e.damage, ENEMIES[e.kind].name);
+    if (e.alive && e.lift === 0 && e.kind !== 'gold' && d < e.r * 0.85 + pl.r) hurtPlayer(run, e.damage, ENEMIES[e.kind].name);
   }
 }
 
@@ -81,6 +82,20 @@ function behave(run: Run, e: Enemy, dt: number, nx: number, ny: number, d: numbe
   const v = e.speed * slow;
 
   switch (e.kind) {
+    case 'gold': {
+      // Flees in a curve and turns inwards near the edge of the map, so it can be cornered.
+      const sway = Math.sin(run.time * 1.7) * 0.8;
+      let fx = -nx - ny * sway;
+      let fy = -ny + nx * sway;
+      if (e.x < 160) fx += 2;
+      if (e.x > WORLD.w - 160) fx -= 2;
+      if (e.y < 160) fy += 2;
+      if (e.y > WORLD.h - 160) fy -= 2;
+      const f = Math.hypot(fx, fy) || 1;
+      walk(run, e, dt, fx / f, fy / f, d < 420 ? v : v * 0.25);
+      return;
+    }
+
     case 'chhotu':
     case 'sock':
       walk(run, e, dt, nx, ny, v);

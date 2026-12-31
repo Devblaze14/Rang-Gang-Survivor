@@ -1,12 +1,13 @@
 import { BOSSES, type BossId } from '../data/bosses.ts';
 import { LEVELS } from '../data/levels.ts';
+import { HERO_IDS, HEROES, type HeroId } from '../data/heroes.ts';
 import { PALETTE } from '../data/palette.ts';
 import { STATS } from '../data/upgrades.ts';
-import { MAX_WEAPON_LEVEL, WEAPONS, weaponLevelText, type WeaponId } from '../data/weapons.ts';
+import { FUSION_IDS, FUSIONS, MAX_WEAPON_LEVEL, WEAPONS, weaponLevelText, type WeaponId } from '../data/weapons.ts';
 import type { Run } from '../game/run.ts';
-import type { Card, ShopOffer } from '../game/types.ts';
+import type { Build, Card, ShopOffer } from '../game/types.ts';
 import type { Save, Settings } from '../systems/storage.ts';
-import { iconUrl } from './icons.ts';
+import { heroUrl, iconUrl } from './icons.ts';
 
 /** The name on the title screen. It must match the name in the publication request. */
 export const SUBTITLE = 'Colour Survivor';
@@ -21,7 +22,16 @@ export const clock = (seconds: number): string =>
 const btn = (act: string, text: string, cls = '', value = ''): string =>
   `<button class="btn ${cls}" data-act="${act}" data-value="${value}">${text}</button>`;
 
-function cardFace(card: Card | ShopOffer): { icon: string; gold: boolean; tag: string; tagClass: string; name: string; text: string } {
+/** Names the owned weapons that `id` could melt with, so gold weapons are worth planning. */
+function meltsWith(id: WeaponId, build: Build): string {
+  const names = FUSION_IDS.flatMap((f) => {
+    const parts: readonly WeaponId[] = FUSIONS[f];
+    return parts.includes(id) ? parts.filter((p) => p !== id && build.weapons.some((w) => w.id === p)) : [];
+  }).map((p) => WEAPONS[p].name);
+  return names.length ? `<em>Gold + gold: melts with ${names.join(' or ')}</em>` : '';
+}
+
+function cardFace(card: Card | ShopOffer, build: Build): { icon: string; gold: boolean; tag: string; tagClass: string; name: string; text: string } {
   if (card.type === 'stat') {
     const s = STATS[card.stat];
     return { icon: s.icon, gold: false, tag: 'picks' in card ? `${card.picks} of ${s.max}` : 'Stat', tagClass: '', name: s.name, text: s.text };
@@ -31,7 +41,14 @@ function cardFace(card: Card | ShopOffer): { icon: string; gold: boolean; tag: s
     const gold = card.level >= MAX_WEAPON_LEVEL;
     return {
       icon: w.id, gold, tag: card.level === 1 ? 'New weapon' : gold ? 'Gold!' : `Level ${card.level}`,
-      tagClass: card.level === 1 ? 'new' : gold ? 'gold' : '', name: w.name, text: weaponLevelText(w.id, card.level),
+      tagClass: card.level === 1 ? 'new' : gold ? 'gold' : '', name: w.name, text: weaponLevelText(w.id, card.level) + meltsWith(w.id, build),
+    };
+  }
+  if (card.type === 'fusion') {
+    const [a, b] = FUSIONS[card.weapon];
+    return {
+      icon: card.weapon, gold: true, tag: 'FUSION!', tagClass: 'fusion', name: WEAPONS[card.weapon].name,
+      text: `${WEAPONS[card.weapon].blurb}<em>${WEAPONS[a].name} + ${WEAPONS[b].name} become one</em>`,
     };
   }
   const treat = {
@@ -44,6 +61,8 @@ function cardFace(card: Card | ShopOffer): { icon: string; gold: boolean; tag: s
 
 /** Marks a button that opens an ad. */
 const AD_ICON = '<svg class="ad" viewBox="0 0 32 26" aria-hidden="true"><rect x="2" y="2" width="28" height="22" rx="5" fill="#fff" stroke="#2A1230" stroke-width="3.5"/><path d="M13 8l8 5-8 5z" fill="#2A1230"/></svg>';
+
+const LOOP_ICON = '<svg viewBox="0 0 48 48" width="100%" aria-hidden="true"><path d="M8 42C16 34 40 30 40 17 40 8 31 5 24 5 15 5 8 10 8 18c0 11 18 14 32 22" fill="#FF2E88" stroke="#2A1230" stroke-width="8" stroke-linecap="round"/><path d="M8 42C16 34 40 30 40 17 40 8 31 5 24 5 15 5 8 10 8 18c0 11 18 14 32 22" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/></svg>';
 
 /** Menus and panels, as plain HTML over the canvas. */
 export class Screens {
@@ -90,15 +109,26 @@ export class Screens {
         <div class="menu">
           ${btn('play', 'Play', 'main')}
           ${p ? btn('continue', `Continue<small>Level ${p.level + 1}: ${LEVELS[p.level]!.name}</small>`) : ''}
+          <button class="btn hero" data-act="heroes"><img src="${heroUrl(save.hero)}" alt=""><span>${HEROES[save.hero].name}<small>Change hero</small></span></button>
           <div class="brk"></div>
           ${btn('how', 'How to play')}${btn('settings', 'Settings')}${btn('mute', save.settings.muted ? 'Sound: off' : 'Sound: on')}${btn('credits', 'Credits')}
         </div>
       </div>`, false);
   }
 
+  heroes(chosen: HeroId): void {
+    const html = HERO_IDS.map((id) => {
+      const h = HEROES[id];
+      return `<button class="hero-card ${id === chosen ? 'on' : ''}" style="--c:${h.color}" data-act="hero" data-value="${id}" aria-pressed="${id === chosen}">
+        <img class="face" src="${heroUrl(id)}" alt=""><span><b>${h.name}</b><i><img src="${iconUrl(h.weapon)}" alt="">${WEAPONS[h.weapon].name}</i><small>${h.rule}</small></span></button>`;
+    }).join('');
+    this.put('heroes', `<div class="sheet wide"><h2>Who runs today?</h2><p class="sub">Everyone plays differently. Nobody is stronger.</p>
+      <div class="heroes">${html}</div><div class="row">${btn('play', 'Play', 'main')}${btn('back', 'Done')}</div></div>`);
+  }
+
   cards(run: Run): void {
     const html = (run.cards ?? []).map((card, i) => {
-      const f = cardFace(card);
+      const f = cardFace(card, run.build);
       return `<button class="card" data-act="card" data-value="${i}"><span class="key">${i + 1}</span>
         <img class="pic" src="${iconUrl(f.icon, f.gold)}" alt=""><span class="tag ${f.tagClass}">${f.tag}</span><h3>${f.name}</h3><p>${f.text}</p></button>`;
     }).join('');
@@ -113,7 +143,7 @@ export class Screens {
   shop(run: Run, adCoins: number): void {
     const coins = run.build.coins;
     const html = run.shop.map((o, i) => {
-      const f = cardFace(o);
+      const f = cardFace(o, run.build);
       return `<button class="card" data-act="buy" data-value="${i}" ${o.sold || coins < o.price ? 'disabled' : ''}>
         <img class="pic" src="${iconUrl(f.icon, f.gold)}" alt=""><span class="tag ${f.tagClass}">${f.tag}</span><h3>${f.name}</h3><p>${f.text}</p>
         <span class="price">${o.sold ? 'Sold!' : `<img src="${iconUrl('coin')}" alt="coins">${o.price}`}</span></button>`;
@@ -160,8 +190,8 @@ export class Screens {
     this.put('how', `<div class="sheet"><h2>How to play</h2><ul class="how" style="margin-top:12px">
       ${item(img('pichkari'), 'Just move', `Weapons aim and fire by themselves. ${this.touch ? 'Drag anywhere to run.' : 'Use WASD, the arrow keys, or hold the mouse button.'}`)}
       ${item(img('drop'), 'Gulal Blast', `${this.touch ? 'The big pink button' : 'Press Space'}. Clears shots and pushes everyone back.`)}
-      ${item(dot(PALETTE.pink), 'Pink ground is yours', 'You run faster on it and slowly heal.')}
-      ${item(dot(PALETTE.green), 'Other colours are theirs', 'They slow you down. Paint over them.')}
+      ${item(LOOP_ICON, 'Colour Loop', 'Run a circle around a crowd. When your trail meets itself, everyone inside gets splashed.')}
+      ${item(dot(PALETTE.pink), 'Pink ground is yours', 'You run faster on it and slowly heal. Other colours slow you down.')}
       ${item(img('star'), 'Bosses become friends', `Beat one, then call it with ${this.touch ? 'the yellow button' : 'the E key'}. Once per level.`)}
       ${this.touch ? '' : '<li><div class="keycap">P</div><div><b>Pause</b><br>Pick upgrades with 1, 2 and 3, or click them.</div></li>'}
       </ul><div class="row">${btn('back', 'Got it', 'main')}</div></div>`);

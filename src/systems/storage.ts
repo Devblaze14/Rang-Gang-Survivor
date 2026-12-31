@@ -1,5 +1,6 @@
 import { STAT_IDS } from '../data/upgrades.ts';
-import { WEAPON_IDS } from '../data/weapons.ts';
+import { HERO_IDS, type HeroId } from '../data/heroes.ts';
+import { WEAPONS } from '../data/weapons.ts';
 import { LEVELS } from '../data/levels.ts';
 import type { Build } from '../game/types.ts';
 import { platform } from './platform.ts';
@@ -14,6 +15,7 @@ export interface Settings {
 
 export interface Save {
   version: 1;
+  hero: HeroId;
   /** Build at the start of the highest level reached. */
   progress: Build | null;
   best: { level: number; time: number | null; kills: number };
@@ -26,6 +28,7 @@ const WRITE_DELAY = 400;
 
 export const emptySave = (): Save => ({
   version: 1,
+  hero: 'chintu',
   progress: null,
   best: { level: 0, time: null, kills: 0 },
   settings: { music: 0.6, effects: 0.8, muted: false, vibration: true, calm: false },
@@ -41,7 +44,9 @@ export function parseSave(stored: unknown): Save {
     if (raw.version !== 1) return fresh;
     return {
       version: 1,
-      progress: validBuild(raw.progress) ? raw.progress : null,
+      hero: knownHero(raw.hero),
+      // Runs saved before there were heroes belong to Chintu.
+      progress: validBuild(raw.progress) ? { ...raw.progress, hero: knownHero(raw.progress.hero) } : null,
       best: { ...fresh.best, ...raw.best },
       settings: { ...fresh.settings, ...raw.settings },
     };
@@ -50,11 +55,13 @@ export function parseSave(stored: unknown): Save {
   }
 }
 
+const knownHero = (id: HeroId | undefined): HeroId => (id && HERO_IDS.includes(id) ? id : 'chintu');
+
 function validBuild(b: Build | null | undefined): b is Build {
   return !!b
     && Number.isInteger(b.level) && b.level >= 0 && b.level < LEVELS.length
     && !!b.stats && STAT_IDS.every((s) => Number.isFinite(b.stats[s]))
-    && Array.isArray(b.weapons) && b.weapons.length > 0 && b.weapons.every((w) => WEAPON_IDS.includes(w.id) && w.level >= 1 && w.level <= 4)
+    && Array.isArray(b.weapons) && b.weapons.length > 0 && b.weapons.every((w) => w.id in WEAPONS && w.level >= 1 && w.level <= 4)
     && Array.isArray(b.beaten)
     && [b.hp, b.xp, b.xpLevel, b.coins, b.rerolls, b.kills, b.time].every((n) => Number.isFinite(n))
     && !!b.damageBy;

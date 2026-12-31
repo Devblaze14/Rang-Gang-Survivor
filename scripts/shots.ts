@@ -75,12 +75,74 @@ const phase = (name: string, seconds: number) => (p: Page): Promise<void> => p.e
   }
 }, [name, seconds] as const);
 
+/** Every kind of kid around the hero, standing still. */
+const lineup = (hero: string) => (p: Page): Promise<void> => p.evaluate((id) => {
+  const g = (window as any).__game;
+  g.act('hero', id);
+  g.newRun();
+  const run = g.run;
+  for (let i = 0; i < 80; i++) run.step(1 / 60, { x: 0, y: 0, blast: false, helper: false });
+  const e0 = run.enemies.items.find((e: any) => e.alive);
+  run.obstacles = [];
+  const kinds = ['chhotu', 'pinky', 'bablu', 'dabba', 'scooty', 'bhai', 'pehelwan', 'gold'];
+  const size: Record<string, number> = { chhotu: 1, pinky: 1.1, bablu: 1.2, scooty: 1.4, bhai: 1.9, pehelwan: 2.7, dabba: 1.3, gold: 1.5 };
+  const list = kinds.map((kind, i) => ({ ...e0, id: 900 + i, kind, r: 15 * size[kind]!, x: run.player.x - 420 + i * 120, y: run.player.y - 100, hp: 60, maxHp: 100, stun: 0, face: 0, flash: 0, elite: false }));
+  run.enemies.items.splice(0, run.enemies.items.length, ...list);
+  run.player.weapons = [];
+  g.paused = true;
+  g.renderer.fx.clear();
+}, hero);
+
+/** Starts a street event, or walks the trail of a Colour Loop. */
+const event = (kind: string) => (p: Page): Promise<void> => p.evaluate((k) => {
+  const g = (window as any).__game;
+  const { run } = g;
+  if (k !== 'loop') run.streets.start(run, k);
+  else {
+    run.loop.reset();
+    for (let i = 0; i < 40; i++) run.loop.path.push({ x: run.player.x + Math.cos(i / 7) * 130 - 130, y: run.player.y + Math.sin(i / 7) * 110, at: run.time - (40 - i) * 0.08 });
+    run.loop.path.reverse();
+    run.loop.path.forEach((q: any, i: number) => { q.at = run.time - (40 - i) * 0.09; });
+  }
+  if (k === 'loop') g.renderer.fx.banner = null;
+}, kind);
+
+const fusion = (p: Page): Promise<void> => p.evaluate(() => {
+  const { run } = (window as any).__game;
+  run.cards = [{ type: 'fusion', weapon: 'storm' }, { type: 'weapon', weapon: 'mortar', level: 4 }, { type: 'stat', stat: 'speed', picks: 1 }];
+});
+
 const social = (p: Page): Promise<void> => p.evaluate(() => {
   for (const b of document.querySelectorAll<HTMLElement>('#screen button')) b.style.visibility = 'hidden';
 });
 
-/** Only the big logo, above the hero. */
-const cover = async (p: Page): Promise<void> => {
+/** Only the big logo, above the hero, who stands on pink in the middle of a crowd. `rx` and `ry` are the size of that crowd. */
+const cover = (zoom: number, rx: number, ry: number, drop: number) => async (p: Page): Promise<void> => {
+  await p.evaluate(([z, w, h, d]) => {
+    const g = (window as any).__game;
+    const { run } = g;
+    const { player } = run;
+    const e0 = run.enemies.items.find((e: any) => e.alive);
+    const size: Record<string, number> = { chhotu: 1, pinky: 1.1, bablu: 1.2, scooty: 1.4, bhai: 1.9, pehelwan: 2.7, dabba: 1.3 };
+    const kinds = ['pehelwan', 'pinky', 'scooty', 'chhotu', 'dabba', 'chhotu', 'bhai', 'chhotu', 'bablu', 'pinky'];
+    const { w: mapW, h: mapH } = run.bounds;
+    player.x = mapW / 2;
+    player.y = mapH / 2;
+    for (const [x, y, r] of [[0, 0, 120], [-90, 20, 90], [95, 25, 95], [0, 70, 90], [-30, -60, 80], [60, -50, 80]]) g.renderer.world.splat(player.x + x! * w / 150, player.y + y! * h / 90, r! * w / 150, '#FF2E88');
+    run.enemies.items.splice(0, run.enemies.items.length, ...kinds.map((kind, i) => {
+      const a = (i / kinds.length) * Math.PI * 2 - 0.2;
+      return { ...e0, id: 900 + i, kind, r: 15 * size[kind]!, x: player.x + Math.cos(a) * w, y: player.y + Math.sin(a) * h, hp: 100, maxHp: 100, stun: 0, face: Math.cos(a) > 0 ? -1 : 1, flash: 0, elite: false };
+    }));
+    for (const list of [run.shots.items, run.pickups.items, run.zones, run.rings]) list.length = 0;
+    run.loop.reset();
+    player.inv = 0;
+    g.paused = true;
+    g.renderer.fx.clear();
+    const { cam } = g.renderer;
+    cam.zoom *= z;
+    cam.snap(player.x, player.y - d);
+    cam.follow = () => {};
+  }, [zoom, rx, ry, drop] as const);
   await p.addStyleTag({ content: '.menu{display:none!important}.title{align-items:start!important}.logo{margin-top:3vh}.logo h1{font-size:25vmin!important}.logo p{font-size:7vmin!important;margin-top:1.5vmin!important}' });
 };
 
@@ -91,12 +153,20 @@ const withAds = (p: Page): Promise<void> => p.evaluate(() => {
 
 const SHOTS: Shot[] = [
   { name: 'social', size: { width: 1280, height: 640 }, go: all(wait(1500), social) },
-  { name: 'cover-square', size: { width: 400, height: 400 }, scale: 2, go: all(wait(1500), cover) },
-  { name: 'cover-portrait', size: { width: 432, height: 768 }, scale: 2.5, go: all(wait(1500), cover) },
-  { name: 'cover-landscape', size: { width: 768, height: 432 }, scale: 2.5, go: all(wait(1500), cover) },
+  { name: 'cover-square', size: { width: 400, height: 400 }, scale: 2, go: all(wait(1500), cover(1.5, 150, 75, 135), wait(300)) },
+  { name: 'cover-portrait', size: { width: 432, height: 768 }, scale: 2.5, go: all(wait(1500), cover(1.6, 125, 150, 90), wait(300)) },
+  { name: 'cover-landscape', size: { width: 768, height: 432 }, scale: 2.5, go: all(wait(1500), cover(1.5, 260, 70, 108), wait(300)) },
   { name: 'title', size: PC, go: wait(1500) },
   { name: 'title-phone', size: TALL, touch: true, go: wait(1500) },
   { name: 'title-phone-wide', size: WIDE, touch: true, go: wait(1500) },
+  ...['chintu', 'tara', 'dholu', 'bijli', 'nani', 'bubbles'].map((h) => ({ name: `lineup-${h}`, size: PC, scale: 1.5, go: all(lineup(h), wait(400)) })),
+  { name: 'heroes', size: PC, go: all(act('heroes'), wait(300)) },
+  { name: 'heroes-phone', size: TALL, touch: true, go: all(act('heroes'), wait(300)) },
+  { name: 'heroes-phone-wide', size: WIDE, touch: true, go: all(act('heroes'), wait(300)) },
+  { name: 'loop', size: PC, go: all(play(1, 8), event('loop'), wait(60)) },
+  { name: 'event-square', size: PC, go: all(play(1, 8), event('square'), wait(200)) },
+  { name: 'event-chase', size: PC, go: all(play(0, 8), event('chase'), wait(200)) },
+  { name: 'fusion-card', size: PC, go: all(play(3, 6), fusion, wait(300)) },
   { name: 'start', size: PC, go: all(act('play'), wait(3200)) },
   { name: 'level-1', size: PC, go: play(0, 14) },
   { name: 'level-2', size: PC, go: play(1, 14) },

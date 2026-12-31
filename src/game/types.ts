@@ -1,7 +1,8 @@
 import type { BossId } from '../data/bosses.ts';
 import type { EnemyKind } from '../data/enemies.ts';
+import type { HeroId } from '../data/heroes.ts';
 import type { StatId, StatPicks } from '../data/upgrades.ts';
-import type { WeaponId } from '../data/weapons.ts';
+import type { BaseWeaponId, FusionId, WeaponId } from '../data/weapons.ts';
 
 /** Anything player weapons can hit: an enemy or part of a boss. */
 export interface Target {
@@ -160,6 +161,7 @@ export interface OwnedWeapon {
 
 /** Everything that carries from level to level and is written to storage. */
 export interface Build {
+  hero: HeroId;
   level: number;
   stats: StatPicks;
   weapons: { id: WeaponId; level: number }[];
@@ -177,6 +179,7 @@ export interface Build {
 export type Card =
   | { type: 'stat'; stat: StatId; picks: number }
   | { type: 'weapon'; weapon: WeaponId; level: number }
+  | { type: 'fusion'; weapon: FusionId }
   | { type: 'treat'; treat: 'heal' | 'coins' };
 
 export type ShopOffer =
@@ -185,12 +188,13 @@ export type ShopOffer =
   | { type: 'treat'; treat: 'heal' | 'reroll' | 'coins'; price: number; sold: boolean };
 
 export type SoundId =
-  | WeaponId | 'hit' | 'crit' | 'burst' | 'bigBurst' | 'hurt' | 'xp' | 'coin' | 'heal' | 'levelUp' | 'blast'
+  | BaseWeaponId | 'hit' | 'crit' | 'burst' | 'bigBurst' | 'hurt' | 'xp' | 'coin' | 'heal' | 'levelUp' | 'blast'
   | 'splash' | 'warn' | 'slam' | 'enemyShot' | 'scooty' | 'boom' | 'train' | 'bubble' | 'horn' | 'chappal'
   | 'block' | 'boss' | 'win' | 'lose' | 'chest' | 'click' | 'jingle' | 'helper';
 
 /** What happened during a step. Rendering and audio react to these; the rules never depend on them. */
 export type GameEvent =
+  | { t: 'loop'; points: { x: number; y: number }[]; caught: number }
   | { t: 'splat'; x: number; y: number; r: number; color: string }
   | { t: 'erase'; x: number; y: number; r: number }
   | { t: 'hit'; x: number; y: number; amount: number; crit: boolean; color: string }
@@ -203,7 +207,7 @@ export type GameEvent =
   | { t: 'flash'; color: string; power: number }
   | { t: 'beat'; n: number }
   | { t: 'hurt' }
-  | { t: 'banner'; title: string; text: string; color: string }
+  | { t: 'banner'; title: string; text: string; color: string; small?: boolean }
   | { t: 'rainbow'; x: number; y: number };
 
 export interface StepInput {

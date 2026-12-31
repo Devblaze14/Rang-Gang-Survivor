@@ -26,7 +26,7 @@ describe('spawner', () => {
       for (const view of [{ w: 1280, h: 720 }, { w: 520, h: 1130 }, { w: 1130, h: 520 }]) {
         const run = new Run({ seed: level + 1, build: { ...newBuild(), level } });
         run.view = view;
-        for (const [x, y] of [[1400, 1000], [80, 80], [2700, 1900]] as const) {
+        for (const [x, y] of [[WORLD.w / 2, WORLD.h / 2], [80, 80], [WORLD.w - 100, WORLD.h - 100]] as const) {
           run.player.x = x;
           run.player.y = y;
           for (let i = 0; i < 60; i++) {
@@ -49,7 +49,8 @@ describe('spawner', () => {
       run.player.weapons = [];
       if (!pilot.menus(run)) run.step(DT, pilot.input(run));
       run.events.length = 0;
-      expect(run.enemies.items.length).toBeLessThanOrEqual(40);
+      // The golden balloon of a street event is the one guest allowed on top of a full crowd.
+      expect(run.enemies.items.filter((e) => e.kind !== 'gold').length).toBeLessThanOrEqual(40);
       for (const s of run.shots.items) if (!s.friendly) fastest = Math.max(fastest, Math.hypot(s.vx, s.vy));
     }
     expect(fastest).toBeGreaterThan(0);

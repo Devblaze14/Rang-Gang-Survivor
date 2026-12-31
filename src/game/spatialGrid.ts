@@ -7,6 +7,8 @@ export class SpatialGrid {
   private readonly cols: number;
   private readonly rows: number;
   private readonly cells: Enemy[][];
+  /** Cells that hold somebody, so clearing does not visit the whole map. */
+  private readonly used: Enemy[][] = [];
 
   constructor(w: number, h: number) {
     this.cols = Math.ceil(w / CELL) + 2;
@@ -23,9 +25,13 @@ export class SpatialGrid {
   }
 
   rebuild(enemies: readonly Enemy[]): void {
-    for (const c of this.cells) c.length = 0;
+    for (const c of this.used) c.length = 0;
+    this.used.length = 0;
     for (const e of enemies) {
-      if (e.alive) (this.cells[this.row(e.y) * this.cols + this.col(e.x)] as Enemy[]).push(e);
+      if (!e.alive) continue;
+      const cell = this.cells[this.row(e.y) * this.cols + this.col(e.x)] as Enemy[];
+      if (cell.length === 0) this.used.push(cell);
+      cell.push(e);
     }
   }
 

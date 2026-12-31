@@ -2,19 +2,22 @@ import type { Boss } from '../bosses/boss.ts';
 import { createBoss } from '../bosses/index.ts';
 import type { BossId } from '../data/bosses.ts';
 import { BOSSES } from '../data/bosses.ts';
+import { HEROES, RULES, type HeroId } from '../data/heroes.ts';
 import { LEVELS, WORLD, type LevelDef, type Obstacle, type Rect } from '../data/levels.ts';
 import { PALETTE } from '../data/palette.ts';
 import { PLAYER, xpForLevel } from '../data/player.ts';
 import { noPicks } from '../data/upgrades.ts';
-import type { WeaponId } from '../data/weapons.ts';
+import { FUSIONS, MAX_WEAPON_LEVEL, type FusionId, type WeaponId } from '../data/weapons.ts';
 import { Rng } from '../systems/rng.ts';
 import { splash } from './combat.ts';
 import { newEnemy, spawnEnemy, updateEnemies } from './enemies.ts';
+import { StreetEvents } from './events.ts';
 import { updateFeatures } from './features.ts';
 import { dist } from './geometry.ts';
 import { updateHazards } from './hazards.ts';
 import { callHelper, updateHelpers, type HelperAct } from './helpers.ts';
-import { collectAll, drop, newPickup, updatePickups } from './pickups.ts';
+import { ColourLoop } from './loop.ts';
+import { collectAll, drop, laddoo, newPickup, updatePickups } from './pickups.ts';
 import { Player } from './player.ts';
 import { Pool } from './pool.ts';
 import { newProjectile, updateProjectiles } from './projectiles.ts';
@@ -35,9 +38,10 @@ const FINAL_JAM = 1.8;
 const ENDING = 9;
 const BOSS_COINS = 8;
 
-export function newBuild(): Build {
+export function newBuild(hero: HeroId = 'chintu'): Build {
+  const h = HEROES[hero];
   return {
-    level: 0, stats: noPicks(), weapons: [{ id: 'pichkari', level: 1 }], xpLevel: 0, xp: 0, coins: 0, hp: PLAYER.hp,
+    hero, level: 0, stats: noPicks(), weapons: [{ id: h.weapon, level: 1 }], xpLevel: 0, xp: 0, coins: 0, hp: PLAYER.hp + h.hp,
     rerolls: 1, beaten: [], kills: 0, time: 0, damageBy: {},
   };
 }
@@ -76,6 +80,9 @@ export class Run {
   helperActs: HelperAct[] = [];
   obstacles: Obstacle[] = [];
   bounds: Rect = WHOLE_WORLD;
+  readonly loop = new ColourLoop();
+  readonly streets = new StreetEvents();
+  private trailed = 0;
   boss: Boss | null = null;
   helper: BossId | null = null;
   helperUsed = false;
@@ -144,6 +151,8 @@ export class Run {
     this.beatClock = 0;
     this.beatCount = 0;
     this.painted = 0;
+    this.loop.reset();
+    this.streets.reset(this);
     this.setPhase('wave');
     if (index === 0) {
       // First seconds: four slow kids and nothing else to worry about.
@@ -177,6 +186,8 @@ export class Run {
   private beginBoss(): void {
     const { arena } = this.level;
     this.setPhase('bossIntro');
+    this.loop.reset();
+    this.streets.stop();
     this.enemies.clear();
     this.clearHazards();
     this.features = this.features.filter((f) => f.kind === 'tap');
@@ -199,7 +210,7 @@ export class Run {
   private gather(p: Pickup): void {
     if (p.kind === 'xp') this.gainXp(p.value);
     else if (p.kind === 'coin') this.build.coins += p.value;
-    else if (p.kind === 'laddoo') this.player.heal(PLAYER.laddooHeal);
+    else if (p.kind === 'laddoo') this.player.heal(laddoo(this, PLAYER.laddooHeal));
     else if (p.kind === 'chest') this.pendingCards++;
   }
 
@@ -297,7 +308,7 @@ export class Run {
     if (!card) return;
     this.cards = null;
     if (card.type === 'treat') {
-      if (card.treat === 'heal') this.player.heal(40);
+      if (card.treat === 'heal') this.player.heal(laddoo(this, 40));
       else this.build.coins += 5;
     } else this.apply(card);
   }
@@ -306,7 +317,18 @@ export class Run {
     if (card.type === 'stat') {
       this.build.stats[card.stat]++;
       if (card.stat === 'maxHp') this.player.heal(20);
-    } else this.giveWeapon(card.weapon);
+    } else if (card.type === 'fusion') this.fuse(card.weapon);
+    else this.giveWeapon(card.weapon);
+  }
+
+  /** Two gold weapons become one fusion, which leaves a slot free. */
+  fuse(id: FusionId): void {
+    const parts: readonly WeaponId[] = FUSIONS[id];
+    this.build.weapons = this.build.weapons.filter((w) => !parts.includes(w.id));
+    this.build.weapons.push({ id, level: MAX_WEAPON_LEVEL });
+    this.player.weapons = this.player.weapons.filter((w) => !parts.includes(w.id));
+    this.player.weapons.push({ id, level: MAX_WEAPON_LEVEL, cd: 0.2, angle: 0 });
+    this.sound('chest');
   }
 
   giveWeapon(id: WeaponId): void {
@@ -324,7 +346,7 @@ export class Run {
     this.build.coins -= offer.price;
     offer.sold = true;
     if (offer.type === 'treat') {
-      if (offer.treat === 'heal') this.player.heal(40);
+      if (offer.treat === 'heal') this.player.heal(laddoo(this, 40));
       else if (offer.treat === 'reroll') this.build.rerolls++;
     } else if (offer.type === 'stat') this.apply({ type: 'stat', stat: offer.stat, picks: 0 });
     else this.giveWeapon(offer.weapon);
@@ -343,6 +365,7 @@ export class Run {
       case 'wave':
         this.build.time += dt;
         this.spawner.update(this, dt, this.phaseTime / this.level.time);
+        this.streets.update(this, dt);
         this.stepWorld(dt, input);
         if (this.phase === 'wave' && this.phaseTime >= this.level.time) {
           for (const e of this.enemies.items) this.sendHome(e);
@@ -415,6 +438,8 @@ export class Run {
     this.grid.rebuild(this.enemies.items);
     this.player.update(dt, input, this.territory, this.obstacles, this.bounds, this.puddles);
     if (this.fighting) {
+      this.heroSteps(Math.hypot(this.player.vx, this.player.vy) * dt);
+      this.loop.update(this, dt);
       if (input.blast && this.player.blastCd <= 0) this.gulalBlast();
       if (input.helper) this.useHelper();
       updateWeapons(this, dt);
@@ -426,6 +451,18 @@ export class Run {
     updateHelpers(this, dt);
     updatePickups(this, dt);
     if (this.fighting) this.painted = Math.max(this.painted, this.territory.pinkShare);
+  }
+
+  /** Heroes whose feet change the ground. */
+  private heroSteps(moved: number): void {
+    const { player: p } = this;
+    const { trail, wash } = RULES;
+    if (p.hero.id === 'tara') {
+      this.trailed += moved;
+      if (this.trailed < trail.every) return;
+      this.trailed = 0;
+      this.paintPink(p.x, p.y + p.r * 0.6, trail.r);
+    } else if (p.hero.id === 'bubbles' && p.onEnemyPaint) this.paintPink(p.x, p.y, wash);
   }
 
   private tickBeat(dt: number): void {
@@ -454,7 +491,7 @@ export class Run {
     for (const s of this.shots.items) {
       if (!s.friendly && s.kind !== 'garment' && dist(s.x, s.y, p.x, p.y) < radius + s.r) s.alive = false;
     }
-    splash(this, p.x, p.y, radius, damage, { push });
+    splash(this, p.x, p.y, radius, damage, { push, stun: p.hero.id === 'dholu' ? RULES.blastStun : 0 });
     p.trapped = 0;
     this.paintPink(p.x, p.y, radius);
     this.emit({ t: 'puff', x: p.x, y: p.y, r: radius, color: PALETTE.pink, count: 44 });

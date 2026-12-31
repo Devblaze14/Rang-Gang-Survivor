@@ -34,7 +34,8 @@ describe('upgrade cards', () => {
   it('falls back to treats when everything is maxed', () => {
     const build = newBuild();
     for (const s of STAT_IDS) build.stats[s] = STATS[s].max;
-    build.weapons = WEAPON_IDS.slice(0, 6).map((id) => ({ id, level: MAX_WEAPON_LEVEL }));
+    // Six weapons with nothing left to melt together.
+    build.weapons = (['storm', 'comet', 'thunder', 'gujiya'] as const).map((id) => ({ id, level: MAX_WEAPON_LEVEL }));
     const cards = rollCards(new Rng(3), build);
     expect(cards.length).toBeGreaterThan(0);
     expect(cards.every((c) => c.type === 'treat')).toBe(true);

@@ -1,10 +1,10 @@
-import { LEVELS, WORLD, type LevelDef, type Obstacle } from '../data/levels.ts';
+import { LEVELS, OUT, WORLD, type LevelDef, type Obstacle } from '../data/levels.ts';
 import { PALETTE } from '../data/palette.ts';
 import { TAP, TRAIN } from '../game/features.ts';
 import type { Run } from '../game/run.ts';
 import type { Feature } from '../game/types.ts';
 import type { Camera } from './camera.ts';
-import { box, circle, ink, line, makeCanvas, noise, oval, poly, sprite, stamp, TAU, tint, type Ctx, type Sprite } from './draw.ts';
+import { box, circle, ink, line, makeCanvas, noise, oval, poly, sprite, stamp, stampAt, TAU, tint, type Ctx, type Sprite } from './draw.ts';
 
 const { ink: INK, white, pink, marigold, sky, violet, green, red, shade } = PALETTE;
 
@@ -16,27 +16,57 @@ const GROUND_COLOR = [PALETTE.cream, '#FBF1E0', '#F1F4E2', '#F4F0EE', '#F6FBFF']
 const JOINT = ['#F0E4CF', '#EDDDC2', '#E1E8CB', '#E3DBDC', '#DDEAF5'];
 
 /** Scenery and the paint on the ground. */
+/** One square of the paint layer. */
+interface Tile { canvas: HTMLCanvasElement; ctx: Ctx; x: number; y: number; used: boolean }
+const TILE = 400;
+/** Neighbouring tiles overlap by this much, so no seam shows between them. */
+const EDGE = 2;
+
 export class WorldView {
   private ground: HTMLCanvasElement | null = null;
   private groundLevel = -1;
-  private readonly paint: HTMLCanvasElement;
-  private readonly paintCtx: Ctx;
+  /**
+   * The paint is kept in tiles. Changing a canvas that has just been shown makes the browser copy all of it,
+   * and paint changes in almost every frame.
+   */
+  private readonly tiles: Tile[] = [];
+  private readonly cols = Math.ceil(WORLD.w / TILE);
+  private readonly rows = Math.ceil(WORLD.h / TILE);
   private readonly paintScale: number;
   private readonly groundScale: number;
-  private readonly splats: Map<string, HTMLCanvasElement[]> = new Map();
+  private readonly splats: Map<string, Sprite[][]> = new Map();
   private n = 0;
 
   constructor(phone: boolean) {
-    this.paintScale = phone ? 0.5 : 1;
+    this.paintScale = phone ? 0.75 : 1;
     this.groundScale = phone ? 1 : 1.25;
-    const { canvas, ctx } = makeCanvas(WORLD.w * this.paintScale, WORLD.h * this.paintScale);
-    this.paint = canvas;
-    this.paintCtx = ctx;
-    this.paintCtx.scale(this.paintScale, this.paintScale);
+    for (let i = 0; i < this.cols * this.rows; i++) {
+      const x = (i % this.cols) * TILE;
+      const y = Math.floor(i / this.cols) * TILE;
+      const { canvas, ctx } = makeCanvas((TILE + EDGE * 2) * this.paintScale, (TILE + EDGE * 2) * this.paintScale);
+      ctx.scale(this.paintScale, this.paintScale);
+      ctx.translate(EDGE - x, EDGE - y);
+      this.tiles.push({ canvas, ctx, x, y, used: false });
+    }
+  }
+
+  /** Runs `act` on every tile that a square around `x`, `y` touches. */
+  private around(x: number, y: number, half: number, act: (c: Ctx, t: Tile) => void): void {
+    const r1 = Math.min(this.rows - 1, Math.floor((y + half + EDGE) / TILE));
+    const c1 = Math.min(this.cols - 1, Math.floor((x + half + EDGE) / TILE));
+    for (let r = Math.max(0, Math.floor((y - half - EDGE) / TILE)); r <= r1; r++) {
+      for (let c = Math.max(0, Math.floor((x - half - EDGE) / TILE)); c <= c1; c++) {
+        const t = this.tiles[r * this.cols + c]!;
+        act(t.ctx, t);
+      }
+    }
   }
 
   reset(levelIndex: number): void {
-    this.paintCtx.clearRect(0, 0, WORLD.w, WORLD.h);
+    for (const t of this.tiles) {
+      if (t.used) t.ctx.clearRect(t.x - EDGE, t.y - EDGE, TILE + EDGE * 2, TILE + EDGE * 2);
+      t.used = false;
+    }
     if (this.groundLevel !== levelIndex) {
       const { canvas, ctx } = makeCanvas(WORLD.w * this.groundScale, WORLD.h * this.groundScale);
       ctx.scale(this.groundScale, this.groundScale);
@@ -49,33 +79,63 @@ export class WorldView {
   }
 
   splat(x: number, y: number, r: number, color: string): void {
-    const set = this.splatSet(color);
-    const img = set[this.n++ % set.length]!;
-    const c = this.paintCtx;
     const s = r * 2.7;
-    c.save();
-    c.translate(x, y);
-    c.rotate(this.n * 2.4);
-    c.drawImage(img, -s / 2, -s / 2, s, s);
-    c.restore();
+    const px = s * this.paintScale;
+    const set = this.splatSet(color, px <= 80 ? 0 : px <= 190 ? 1 : 2);
+    const img = set[this.n++ % set.length]!;
+    this.around(x, y, s * 0.62, (c, t) => {
+      t.used = true;
+      c.save();
+      c.translate(x, y);
+      // Only mirrored and tilted a little, because the light always comes from above.
+      c.rotate(((this.n * 0.37) % 0.7) - 0.35);
+      if (this.n % 3 === 0) c.scale(-1, 1);
+      stampAt(c, img, 0, 0, s / 192);
+      c.restore();
+    });
   }
 
   erase(x: number, y: number, r: number): void {
-    const c = this.paintCtx;
-    c.globalCompositeOperation = 'destination-out';
-    circle(c, x, y, r);
-    c.fill();
-    c.globalCompositeOperation = 'source-over';
+    this.around(x, y, r, (c, t) => {
+      if (!t.used) return;
+      c.globalCompositeOperation = 'destination-out';
+      circle(c, x, y, r);
+      c.fill();
+      c.globalCompositeOperation = 'source-over';
+    });
   }
 
-  private splatSet(color: string): HTMLCanvasElement[] {
-    let set = this.splats.get(color);
-    if (!set) {
-      const shades = [color, tint(color, 0.13), color, tint(color, -0.07), tint(color, 0.06)];
-      set = shades.map((s, i) => makeSplat(s, i + 1));
-      this.splats.set(color, set);
+  /** Turns the inside of a closed path into wet paint. */
+  fillShape(points: readonly { x: number; y: number }[], color: string): void {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    this.around((x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2, (c, t) => {
+      t.used = true;
+      c.beginPath();
+      for (const p of points) c.lineTo(p.x, p.y);
+      c.closePath();
+      c.fillStyle = color;
+      c.fill();
+    });
+    for (let i = 0; i < points.length; i += 2) this.splat(points[i]!.x, points[i]!.y, 22 + (i % 3) * 7, color);
+  }
+
+  /** Splashes come in three sizes, so small ones are cheap and big ones stay sharp. */
+  private splatSet(color: string, tier: 0 | 1 | 2): Sprite[] {
+    let sizes = this.splats.get(color);
+    if (!sizes) this.splats.set(color, (sizes = [[], [], []]));
+    const set = sizes[tier]!;
+    if (set.length === 0) {
+      const shades = [0, 0.06, 0, -0.04, 0.04].slice(0, tier === 2 ? 3 : 5);
+      set.push(...shades.map((k, i) => makeSplat(color, k, i + 1, SPLAT_SIZES[tier])));
     }
     return set;
+  }
+
+  /** Splash pictures of one colour, prepared before the fight. */
+  warm(color: string): (() => void)[] {
+    return ([0, 1, 2] as const).map((tier) => () => { this.splatSet(color, tier); });
   }
 
   drawGround(c: Ctx, cam: Camera): void {
@@ -85,40 +145,60 @@ export class WorldView {
     const w = Math.min(WORLD.w - x, cam.viewW + pad * 2);
     const h = Math.min(WORLD.h - y, cam.viewH + pad * 2);
     const g = this.groundScale;
-    const p = this.paintScale;
     if (this.ground) c.drawImage(this.ground, x * g, y * g, w * g, h * g, x, y, w, h);
-    c.drawImage(this.paint, x * p, y * p, w * p, h * p, x, y, w, h);
+    const size = TILE + EDGE * 2;
+    for (const t of this.tiles) {
+      if (t.used && t.x < x + w && t.x + TILE > x && t.y < y + h && t.y + TILE > y) c.drawImage(t.canvas, t.x - EDGE, t.y - EDGE, size, size);
+    }
   }
 }
 
-function makeSplat(color: string, seed: number): HTMLCanvasElement {
-  const { canvas, ctx: c } = makeCanvas(192, 192);
+const SPLAT_SIZES = [80, 192, 420] as const;
+
+/** One splash with a wet edge: darker below, a line of light above. */
+function makeSplat(color: string, shade: number, seed: number, size: number): Sprite {
+  return sprite(`splat-${color}-${shade}-${seed}-${size}`, 192, 192, 96, 96, size / 192, (c) => paintSplat(c, color, shade, seed));
+}
+
+function paintSplat(c: Ctx, color: string, shade: number, seed: number): void {
   const r = noise(seed * 17);
-  c.fillStyle = color;
-  c.translate(96, 96);
-  c.beginPath();
-  const lobes = 11;
-  for (let i = 0; i <= lobes * 4; i++) {
-    const a = (i / (lobes * 4)) * TAU;
-    const d = 60 + Math.sin(a * lobes + seed) * 6 + Math.sin(a * 3 + seed * 2) * 6;
-    c.lineTo(Math.cos(a) * d, Math.sin(a) * d);
-  }
+  // Uneven tongues of paint, rounded by running curves through the middles of the points.
+  const n = 26;
+  const points = Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * TAU;
+    const d = i % 2 ? 53 + r() * 7 : 62 + r() * 13;
+    return { x: Math.cos(a) * d, y: Math.sin(a) * d };
+  });
+  const blob = (dy: number, k: number): void => {
+    c.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const p = points[i % n]!;
+      const q = points[(i + 1) % n]!;
+      const mx = ((p.x + q.x) / 2) * k;
+      const my = ((p.y + q.y) / 2) * k + dy;
+      if (i === 0) c.moveTo(mx, my);
+      else c.quadraticCurveTo(p.x * k, p.y * k + dy, mx, my);
+    }
+  };
+  const drops = Array.from({ length: 9 }, () => ({ a: r() * TAU, d: 70 + r() * 19, q: 2.5 + r() * 5 }));
+  const shape = (): void => {
+    blob(0, 1);
+    c.fill();
+    for (const o of drops) { circle(c, Math.cos(o.a) * o.d, Math.sin(o.a) * o.d, o.q); c.fill(); }
+  };
+  c.fillStyle = tint(color, shade - 0.14);
+  shape();
+  c.fillStyle = tint(color, shade);
+  blob(-2.5, 0.965);
   c.fill();
-  for (let i = 0; i < 9; i++) {
-    const a = r() * TAU;
-    const d = 62 + r() * 24;
-    circle(c, Math.cos(a) * d, Math.sin(a) * d, 3 + r() * 6);
-    c.fill();
-  }
-  c.globalAlpha = 0.16;
-  c.fillStyle = '#fff';
-  for (let i = 0; i < 6; i++) {
-    const a = r() * TAU;
-    const d = r() * 45;
-    circle(c, Math.cos(a) * d, Math.sin(a) * d, 3 + r() * 8);
-    c.fill();
-  }
-  return canvas;
+  for (const o of drops) { circle(c, Math.cos(o.a) * o.d, Math.sin(o.a) * o.d - o.q * 0.2, o.q * 0.8); c.fill(); }
+  c.globalAlpha = 0.34;
+  c.strokeStyle = '#fff';
+  c.lineCap = 'round';
+  c.lineWidth = 4;
+  const from = Math.PI * (1.18 + r() * 0.12);
+  c.beginPath(); c.arc(0, 0, 47, from, from + 0.55); c.stroke();
+  c.beginPath(); c.arc(0, 0, 47, from + 0.72, from + 0.8); c.stroke();
 }
 
 // ---- ground pictures ----
@@ -133,11 +213,11 @@ function drawGround(c: Ctx, level: LevelDef, index: number): void {
   else paving(c, joint, r);
 
   if (index === 0) {
-    for (const [x, y, s] of [[1400, 1000, 1.5], [620, 960, 0.8], [2180, 940, 0.8], [1080, 600, 0.6], [1720, 1420, 0.6], [820, 1330, 0.55]] as const) rangoli(c, x, y, s);
+    for (const [x, y, s] of [[1400, 1000, 1.5], [620, 960, 0.8], [2180, 940, 0.8], [1080, 600, 0.6], [1720, 1420, 0.6], [820, 1330, 0.55], [60, 330, 0.6], [2720, 1130, 0.6], [1420, 2000, 0.5]] as const) rangoli(c, x + OUT.x, y + OUT.y, s);
   } else if (index === 1) {
-    for (const [x, y] of [[1400, 1000], [900, 640], [1900, 1360]] as const) rug(c, x, y);
+    for (const [x, y] of [[1400, 1000], [900, 640], [1900, 1360]] as const) rug(c, x + OUT.x, y + OUT.y);
   } else if (index === 2) pitch(c);
-  else if (index === 3) tracks(c, level.trainY ?? 1000);
+  else if (index === 3) tracks(c, level.trainY ?? WORLD.h / 2);
   else factory(c);
 
   // Soft shadows under everything that stands on the ground.
@@ -184,7 +264,7 @@ function tiles(c: Ctx, color: string, s: number): void {
 function grass(c: Ctx, r: () => number): void {
   c.fillStyle = '#E7EDD2';
   for (let x = 0; x < WORLD.w; x += 240) c.fillRect(x, 0, 120, WORLD.h);
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 1500; i++) {
     const x = r() * WORLD.w;
     const y = r() * WORLD.h;
     line(c, x, y, x - 3, y - 8, 2.4, '#CFDAB2');
@@ -224,9 +304,11 @@ function rug(c: Ctx, x: number, y: number): void {
 }
 
 function pitch(c: Ctx): void {
-  oval(c, 1400, 1000, 640, 440); ink(c, null, 7, '#FFFFFF');
-  box(c, 1340, 780, 120, 440, 8); ink(c, '#EFE3C4', 4, '#DCCB9F');
-  for (const y of [830, 1170]) line(c, 1350, y, 1450, y, 5, white);
+  const x = WORLD.w / 2;
+  const y = WORLD.h / 2;
+  oval(c, x, y, 640, 440); ink(c, null, 7, '#FFFFFF');
+  box(c, x - 60, y - 220, 120, 440, 8); ink(c, '#EFE3C4', 4, '#DCCB9F');
+  for (const d of [-170, 170]) line(c, x - 50, y + d, x + 50, y + d, 5, white);
 }
 
 function tracks(c: Ctx, y: number): void {
@@ -254,8 +336,8 @@ function factory(c: Ctx): void {
     c.fillRect(0, y - 26, WORLD.w, 52);
     for (let x = 0; x < WORLD.w; x += 70) poly(c, [[x, y - 14], [x + 24, y], [x, y + 14]]), ink(c, '#CFE2F1', 0);
   }
-  circle(c, 1400, 1000, 360); ink(c, null, 12, '#DCEBF7');
-  circle(c, 1400, 1000, 250); ink(c, null, 6, '#DCEBF7');
+  circle(c, WORLD.w / 2, WORLD.h / 2, 360); ink(c, null, 12, '#DCEBF7');
+  circle(c, WORLD.w / 2, WORLD.h / 2, 250); ink(c, null, 6, '#DCEBF7');
 }
 
 // ---- props ----

@@ -17,6 +17,7 @@ It is inspired by mobile survivor games, including *Apple Grapple: Survivor*: yo
 and you grow fast. No names, art, sounds, layouts, text or level data come from them. The parts that are its own:
 
 - **Painted ground is health and weapon.** Every shot paints the street. On your pink you run faster and heal; on their colours you slow down.
+- **Colour Loop.** Run a circle around a crowd. When your wet trail closes, everything inside turns pink and everyone in it is splashed.
 - **Beaten bosses become helpers.** Each boss laughs, joins you, and can be called once in later levels.
 - **The final boss erases colour.** SAFEDI 9000 is armoured while the floor is white. You beat it by painting.
 
@@ -43,6 +44,19 @@ Portrait, landscape and square windows all work. If you are splashed out, you ca
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/level-1-phone.jpg" width="240" alt="Level 1 on a phone in portrait"> | <img src="docs/screenshots/cards-phone.jpg" width="240" alt="Choosing one of three upgrades on a phone"> | <img src="docs/screenshots/boss-5-phone.jpg" width="240" alt="SAFEDI 9000 on a phone"> |
 
+## Heroes
+
+Six heroes, each with an own first weapon and an own rule. They are different, not stronger.
+
+| Hero | Starts with | Rule |
+|---|---|---|
+| Chintu | Pichkari | Extra speed on pink |
+| Tara | Gujiya Boomerang | Skates leave a pink trail; less HP |
+| Dholu | Dhol Drum | More HP, the blast stuns; slower |
+| Bijli | Rang Rocket | Splashing kids on pink recharges the blast |
+| Nani Turbo | Balloon Mortar | Laddoos heal double; wide turns on her scooter |
+| Bubbles | Spinning Hose | Walking on enemy paint turns it pink |
+
 ## Weapons
 
 Up to six at once, each with four levels. Level 4 is gold.
@@ -56,6 +70,8 @@ Up to six at once, each with four levels. Level 4 is gold.
 | Dhol Drum | Ring on the beat | Stuns |
 | Gujiya Boomerang | Passes through, comes back | 60% bigger |
 | Rang Rocket | Homes in on the toughest | Explodes |
+
+Two gold weapons can melt into one of four fusions, such as the Monsoon Cannon, which frees a slot.
 
 There are also eight stats to raise: HP, speed, range, damage, attack speed, magnet, armour and crit.
 
@@ -72,6 +88,8 @@ The bigger the kid, the bigger the danger.
 | Bada Bhai | Three-shot spread |
 | Dabba Kid | Bucket blocks shots from the front |
 | Pehelwan | Jumps and slams |
+
+Once per wave the street has a surprise: a golden balloon to catch, a square to paint, or rush hour with double drops.
 
 Kids with crowns are elites: tougher, and they drop a chest with a free upgrade.
 

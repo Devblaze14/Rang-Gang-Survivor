@@ -51,6 +51,32 @@ export class Territory {
     }
   }
 
+  /** Turns everything inside a closed shape pink. */
+  paintShape(shape: readonly { x: number; y: number }[]): void {
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const p of shape) {
+      top = Math.min(top, p.y);
+      bottom = Math.max(bottom, p.y);
+    }
+    const cuts: number[] = [];
+    for (let r = Math.max(0, Math.floor(top / CELL)); r <= Math.min(this.rows - 1, Math.floor(bottom / CELL)); r++) {
+      // Fill between the crossings of the middle of the row, as on a printed page.
+      const y = (r + 0.5) * CELL;
+      cuts.length = 0;
+      for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
+        const a = shape[i]!;
+        const b = shape[j]!;
+        if (a.y > y !== b.y > y) cuts.push(((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x);
+      }
+      cuts.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < cuts.length; k += 2) {
+        const c1 = Math.min(this.cols - 1, Math.floor(cuts[k + 1]! / CELL - 0.5));
+        for (let c = Math.max(0, Math.ceil(cuts[k]! / CELL - 0.5)); c <= c1; c++) this.set(r * this.cols + c, GROUND.pink);
+      }
+    }
+  }
+
   fill(owner: Ground): void {
     this.cells.fill(owner);
     this.pinkCells = owner === GROUND.pink ? this.cells.length : 0;

@@ -1,6 +1,7 @@
 import { Safedi9000 } from '../src/bosses/safedi9000.ts';
 import { ProfessorPakkaRang } from '../src/bosses/professor.ts';
 import { TankerChachi } from '../src/bosses/tankerChachi.ts';
+import type { HeroId } from '../src/data/heroes.ts';
 import { angleDiff, dist, distToSegment, inRect } from '../src/game/geometry.ts';
 import { GROUND } from '../src/game/territory.ts';
 import { Run, type RunOptions } from '../src/game/run.ts';
@@ -178,6 +179,8 @@ export interface GameResult {
   minutes: number;
   picks: number;
   log: string[];
+  hero: HeroId;
+  loops: number;
 }
 
 export function playGame(seed: number, options: Partial<RunOptions> & { stand?: boolean; onlyLevel?: boolean } = {}): GameResult {
@@ -188,11 +191,13 @@ export function playGame(seed: number, options: Partial<RunOptions> & { stand?: 
   const log: string[] = [];
   let firstUpgrade = -1;
   let picks = 0;
+  let loops = 0;
   let last = run.phase;
   for (let i = 0; i < 60 * 60 * 30; i++) {
     if (run.cards) picks++;
     if (firstUpgrade < 0 && run.cards) firstUpgrade = run.time;
     if (!pilot.menus(run)) run.step(DT, options.stand ? { x: 0, y: 0, blast: false, helper: false } : pilot.input(run));
+    for (const e of run.events) if (e.t === 'loop') loops++;
     run.events.length = 0;
     if (last !== run.phase) {
       if (run.phase === 'bossDefeat') bossTimes.push(run.bossTime);
@@ -208,6 +213,6 @@ export function playGame(seed: number, options: Partial<RunOptions> & { stand?: 
   const won = run.phase === 'won' || run.phase === 'ending';
   return {
     seed, won, levels: start + bossTimes.length, lostTo: run.lostTo, phase: run.phase + (run.boss ? '+boss' : ''),
-    bossTimes, firstUpgrade, minutes: run.build.time / 60, picks, log,
+    bossTimes, firstUpgrade, minutes: run.build.time / 60, picks, log, hero: run.build.hero, loops,
   };
 }

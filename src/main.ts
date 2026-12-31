@@ -3,10 +3,12 @@ import { AudioEngine } from './audio/engine.ts';
 import { SoundEffects } from './audio/effects.ts';
 import { Music } from './audio/music.ts';
 import type { BossId } from './data/bosses.ts';
+import { HERO_IDS, type HeroId } from './data/heroes.ts';
 import { LEVELS } from './data/levels.ts';
-import { cloneBuild, Run } from './game/run.ts';
+import { cloneBuild, newBuild, Run } from './game/run.ts';
 import type { Build } from './game/types.ts';
 import { Hud } from './render/hud.ts';
+import { warmIcons } from './render/icons.ts';
 import { Renderer } from './render/renderer.ts';
 import { Screens } from './render/screens.ts';
 import { createDemo, demoInput, keepDemoGoing } from './systems/demo.ts';
@@ -38,7 +40,7 @@ class Game {
   private readonly sounds: SoundEffects;
   private readonly music: Music;
   private readonly maxEnemies = this.phone ? 75 : 110;
-  private run = createDemo(this.maxEnemies);
+  private run!: Run;
   private demo = true;
   private paused = false;
   /** The site asked for a stop, usually for an ad. The game goes on by itself afterwards. */
@@ -84,7 +86,6 @@ class Game {
       if (paused) this.input.release();
     });
     this.applySettings();
-    this.resize();
     this.toTitle();
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -151,14 +152,14 @@ class Game {
     });
   }
 
-  private newRun(build?: Build, helper: BossId | null = null): void {
-    this.begin(new Run({ seed: Math.floor(Math.random() * 2 ** 31), maxEnemies: this.maxEnemies, helper, ...(build && { build }) }));
+  private newRun(build: Build = newBuild(this.save.hero), helper: BossId | null = null): void {
+    this.begin(new Run({ seed: Math.floor(Math.random() * 2 ** 31), maxEnemies: this.maxEnemies, helper, build }));
   }
 
   private toTitle(): void {
     this.demo = true;
     this.paused = false;
-    this.run = createDemo(this.maxEnemies);
+    this.run = createDemo(this.maxEnemies, this.save.hero);
     this.resize();
     this.renderer.enter(this.run);
     // Keep the battle beside the logo on wide screens and between logo and buttons on tall ones.
@@ -196,7 +197,7 @@ class Game {
   }
 
   private togglePause(): void {
-    if (this.screens.current === 'settings' || this.screens.current === 'how' || this.screens.current === 'credits') this.act('back', '');
+    if (this.screens.current === 'settings' || this.screens.current === 'how' || this.screens.current === 'credits' || this.screens.current === 'heroes') this.act('back', '');
     else if (this.paused) this.act('resume', '');
     else this.pause();
   }
@@ -231,8 +232,19 @@ class Game {
         this.under = 'title';
         this.screens[name]();
         break;
+      case 'heroes':
+        this.under = 'title';
+        this.screens.heroes(save.hero);
+        break;
+      case 'hero':
+        if (!HERO_IDS.includes(value as HeroId)) break;
+        save.hero = value as HeroId;
+        writeSave(save);
+        this.screens.heroes(save.hero);
+        break;
       case 'back':
         if (this.under === 'pause') this.screens.pause(run);
+        else if (run.build.hero !== save.hero) this.toTitle();
         else this.screens.title(save);
         break;
       case 'mute':
@@ -319,9 +331,12 @@ class Game {
 
   private frame(now: number): void {
     requestAnimationFrame((t) => this.frame(t));
+    // Phones with a 120 Hz screen draw every second picture: it looks the same and stays cool.
+    if (this.phone && now - this.last < 10) return;
     const dt = Math.min(MAX_FRAME, Math.max(0, (now - this.last) / 1000));
-    this.last = now;
     const { run, renderer } = this;
+    const gap = (now - this.last) / 1000;
+    this.last = now;
     const fx = renderer.fx;
     const waiting = this.paused || this.held || this.busy || !!run.cards || run.phase === 'shop' || run.phase === 'map';
 
@@ -335,6 +350,7 @@ class Game {
     const far = Math.hypot(p.x - this.prevX, p.y - this.prevY) > 60;
     const x = far ? p.x : this.prevX + (p.x - this.prevX) * k;
     const y = far ? p.y : this.prevY + (p.y - this.prevY) * k;
+    if (!waiting && !this.demo) renderer.watch(gap);
     renderer.draw(run, waiting ? 0 : dt, x, y);
     if (!this.demo) {
       this.hud.update(run, this.input, dt);
@@ -424,7 +440,7 @@ export async function startGame(progress: (share: number) => void): Promise<void
   document.documentElement.lang = LANGUAGES.find((l) => l === platform.language) ?? LANGUAGES[0];
   const save = await loadSave();
   const audio = new AudioEngine(save.settings);
-  await Promise.all([audio.load(progress), document.fonts.load("800 20px 'Baloo 2'"), document.fonts.load("700 16px 'Nunito'")]);
+  await Promise.all([audio.load(progress), document.fonts.load("800 20px 'Baloo 2'"), document.fonts.load("700 16px 'Nunito'"), warmIcons()]);
   const game = new Game(save, audio);
   void audio.loadRest();
   // Browser tests may look inside the game. This branch does not exist in the production build.

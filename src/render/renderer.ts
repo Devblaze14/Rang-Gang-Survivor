@@ -1,14 +1,16 @@
 import { ProfessorPakkaRang, TEST_TIME } from '../bosses/professor.ts';
 import { TankerChachi } from '../bosses/tankerChachi.ts';
-import { ENEMIES } from '../data/enemies.ts';
+import { ELITE, ENEMIES, ENEMY_RADIUS, type EnemyKind } from '../data/enemies.ts';
+import type { Obstacle } from '../data/levels.ts';
 import { PALETTE } from '../data/palette.ts';
 import type { Run } from '../game/run.ts';
-import type { Pickup, Projectile, Puddle, Ring, Zone } from '../game/types.ts';
-import { HOSE, hoseHeads, hosePosition, hoseScale, weaponSlot } from '../game/weapons.ts';
+import { LOOP } from '../game/loop.ts';
+import type { Enemy, Feature, Pickup, Projectile, Puddle, Ring, Zone } from '../game/types.ts';
+import { HALO, haloPosition, HOSE, hoseHeads, hosePosition, hoseScale, weaponSlot } from '../game/weapons.ts';
 import { chappal, drawBoss, drawBossKid, drawFountain } from './bosses.ts';
 import { Camera } from './camera.ts';
-import { drawDancer, drawEnemy, drawHero, shadow } from './characters.ts';
-import { box, circle, heartPath, ink, label, line, oval, poly, sprite, stamp, TAU, tint, type Ctx } from './draw.ts';
+import { drawDancer, drawEnemy, drawHero, shadow, warmEnemy, warmHero, warmProps } from './characters.ts';
+import { box, circle, digits, dot, heartPath, makeCanvas, ink, label, line, oval, poly, sprite, stamp, TAU, tint, type Ctx } from './draw.ts';
 import { Effects } from './effects.ts';
 import { drawSymbol, drawToy } from './icons.ts';
 import { drawArena, drawFeature, drawObstacle, drawTrain, WorldView } from './world.ts';
@@ -18,6 +20,12 @@ const { ink: INK, white, pink, marigold } = PALETTE;
 /** Seconds between the player being hit and the end of the red tint. */
 const HURT_TINT = 0.12;
 
+/** One thing standing on the street. Entries are reused, because there are over a hundred in every frame. */
+interface Standing { y: number; prop: Obstacle | null; feature: Feature | null; enemy: Enemy | null; draw: (() => void) | null }
+
+/** Picture sizes to fall back to when the device is too slow, sharpest first. */
+const STEPS = [2, 1.5, 1.25, 1] as const;
+
 export class Renderer {
   readonly cam = new Camera();
   readonly world: WorldView;
@@ -26,6 +34,15 @@ export class Renderer {
   private readonly c: Ctx;
   private readonly phone: boolean;
   private dpr = 1;
+  /** Upper limit for the sharpness, lowered by `watch`. */
+  private sharp: number;
+  private readonly standing: Standing[] = [];
+  private readonly order: Standing[] = [];
+  /** Pictures still to prepare. */
+  private jobs: (() => void)[] = [];
+  /** Frames left in which every kind of drawing is used once, see `prime`. */
+  private priming = 3;
+  private readonly pace = { played: 0, sum: 0, n: 0, before: 0, done: false };
   private time = 0;
   /** Where the player sits on screen, as a share of the view away from the middle. */
   offset = { x: 0, y: 0 };
@@ -36,6 +53,7 @@ export class Renderer {
     this.canvas = canvas;
     this.c = canvas.getContext('2d', { alpha: false })!;
     this.phone = phone;
+    this.sharp = phone ? 1.5 : 2;
     this.world = new WorldView(phone);
     this.fx = new Effects(this.world, this.cam, phone);
     this.resize();
@@ -44,7 +62,7 @@ export class Renderer {
   resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, this.phone ? 1.5 : 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.sharp);
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
     this.cam.resize(w, h, this.phone);
@@ -55,11 +73,66 @@ export class Renderer {
     this.world.reset(run.levelIndex);
     this.fx.clear();
     this.cam.snap(run.player.x, run.player.y);
+    const kinds = new Set<EnemyKind>(run.level.mix.map((m) => m.kind));
+    const color = (k: EnemyKind): string => ENEMIES[k].color;
+    // Small things are drawn once on a canvas that nobody sees.
+    const { ctx } = makeCanvas(1, 1);
+    const pickup = (kind: Pickup['kind'], value: number) => () => drawPickup(ctx, { kind, value, x: 0, y: 0, age: 1 } as Pickup, 0);
+    this.jobs = [
+      ...this.world.warm(pink),
+      () => { for (const col of [white, marigold]) digits(ctx, '0', 0, 0, 16, col); },
+      () => { for (const col of [pink, white, marigold, PALETTE.sky, PALETTE.green, PALETTE.violet, PALETTE.red, PALETTE.bleach]) dot(ctx, 0, 0, 5, col); },
+      ...[1, 3, 5].map((v) => pickup('xp', v)),
+      ...(['coin', 'laddoo', 'thandai', 'chest'] as const).map((k) => pickup(k, 1)),
+      ...warmProps([...kinds]),
+      ...warmHero(run.build.hero, run.player.r + 1),
+      ...[...kinds].flatMap((k) => warmEnemy(k, ENEMY_RADIUS * ENEMIES[k].size)),
+      ...[...new Set([...kinds].map(color))].flatMap((k) => this.world.warm(k)),
+      ...[...kinds].flatMap((k) => warmEnemy(k, ENEMY_RADIUS * ENEMIES[k].size * ELITE.size)),
+      ...warmEnemy('gold', ENEMY_RADIUS * ENEMIES.gold.size),
+    ].reverse();
+  }
+
+  /** Prepares pictures for a few milliseconds. */
+  private warm(ms: number): void {
+    const start = performance.now();
+    while (this.jobs.length > 0 && performance.now() - start < ms) this.jobs.pop()!();
+  }
+
+  /**
+   * Lowers the picture quality one step when frames keep coming too slowly while playing.
+   * If that does not help, the picture was not the reason, so the step is taken back.
+   */
+  watch(gap: number): void {
+    const p = this.pace;
+    p.played += gap;
+    // The start of a session is always uneven, and a very long gap is a hidden tab or an ad.
+    if (p.done || p.played < 10 || gap > 0.25) return;
+    p.sum += gap;
+    p.n++;
+    if (p.sum < 3) return;
+    const average = p.sum / p.n;
+    p.sum = 0;
+    p.n = 0;
+    const at = STEPS.findIndex((v) => v <= this.dpr);
+    if (p.before > 0 && average > p.before * 0.93) {
+      this.sharp = STEPS[Math.max(0, at - 1)]!;
+      p.done = true;
+    } else if (average > 0.022 && at >= 0 && at < STEPS.length - 1) {
+      p.before = average;
+      this.sharp = STEPS[at + 1]!;
+      this.fx.detail = 0.6;
+    } else {
+      p.before = 0;
+      return;
+    }
+    this.resize();
   }
 
   /** `px`, `py`: the player's position smoothed between fixed steps. */
   draw(run: Run, dt: number, px: number, py: number): void {
     this.time += dt;
+    this.warm(this.phone ? 3 : 4);
     const { c, cam, fx, time } = this;
     const p = run.player;
     let fx0 = px;
@@ -88,9 +161,13 @@ export class Renderer {
     c.lineJoin = 'round';
     c.lineCap = 'round';
 
+    if (this.priming > 0) this.prime(run);
     this.world.drawGround(c, cam);
     for (const q of run.puddles) drawPuddle(c, q, time);
     drawArena(c, run);
+    fx.drawLoop(c);
+    this.drawPath(run, px, py);
+    this.drawSquare(run);
     if (run.boss instanceof ProfessorPakkaRang && run.boss.test) this.drawTest(run.boss);
     for (const z of run.zones) drawZone(c, z, time);
     for (const g of run.rings) drawRing(c, g);
@@ -106,36 +183,125 @@ export class Renderer {
     this.drawOverlay(run);
   }
 
+  /**
+   * The graphics card stops for a moment when it meets a new kind of drawing. This uses all of them once
+   * behind the title, under the ground picture, so it does not happen in a fight.
+   */
+  private prime(run: Run): void {
+    const { c, cam } = this;
+    this.priming--;
+    const { x, y } = cam;
+    for (const alpha of [1, 0.5]) {
+      for (const turn of [0, 0.3]) {
+        c.save();
+        c.translate(x, y);
+        c.rotate(turn);
+        c.globalAlpha = alpha;
+        dot(c, 0, 0, 9.3, pink);
+        digits(c, '12', 0, 0, 17, white);
+        drawToy(c, 'pichkari', false);
+        label(c, 'x', 0, 0, 24, pink);
+        for (const path of [() => circle(c, 3, 4, 50), () => box(c, 0, 0, 60, 40, 9), () => poly(c, [[0, 0], [70, 9], [30, 60]]), () => heartPath(c, 0, 0, 30), () => oval(c, 0, 0, 40, 20, 0.3)]) {
+          path(); ink(c, 'rgba(255,46,136,.4)', 6);
+          path(); ink(c, pink, 3);
+        }
+        c.setLineDash([20, 13]);
+        box(c, 0, 0, 200, 150, 22); ink(c, null, 9);
+        line(c, 0, 0, 90, 30, 6);
+        c.setLineDash([]);
+        c.fillRect(0, 0, 40, 20);
+        c.restore();
+      }
+    }
+    c.globalAlpha = 1;
+    drawZone(c, { shape: 'circle', x, y, r: 60, t: 0.5, dur: 1, color: pink } as Zone, 0);
+    drawZone(c, { shape: 'line', x, y, x2: x + 90, y2: y + 30, r: 30, t: 0.5, dur: 1, color: pink } as Zone, 0);
+    drawRing(c, { x, y, r: 60, max: 90, gap: 0, gapHalf: 0.4, color: pink, friendly: true } as Ring);
+    drawDancer(c, 'chhotu', run.player.r, x, y, 0.4, true, false);
+  }
+
+  /** The wet trail that becomes a Colour Loop when it crosses itself. */
+  private drawPath(run: Run, px: number, py: number): void {
+    const { path } = run.loop;
+    if (path.length < 3 || run.phase === 'won' || run.phase === 'ending') return;
+    const { c } = this;
+    // Old parts are thinner, because they are about to dry.
+    for (const [width, color] of [[13, INK], [8, white], [3, pink]] as const) {
+      c.strokeStyle = color;
+      for (let from = 0; from < path.length - 1; from += 8) {
+        const age = (run.time - path[from]!.at) / LOOP.seconds;
+        c.globalAlpha = Math.min(1, (1 - age) * 2.5) * (color === INK ? 0.5 : 1);
+        c.lineWidth = width * Math.min(1, 0.45 + (1 - age));
+        c.beginPath();
+        for (let i = from; i <= Math.min(from + 8, path.length - 1); i++) c.lineTo(path[i]!.x, path[i]!.y + 14);
+        if (from + 8 >= path.length - 1) c.lineTo(px, py + 14);
+        c.stroke();
+      }
+    }
+    c.globalAlpha = 1;
+  }
+
+  /** The square of the painting event. */
+  private drawSquare(run: Run): void {
+    const e = run.streets.now;
+    if (!e?.area) return;
+    const { c, time } = this;
+    const { x, y, w, h } = e.area;
+    box(c, x, y, w, h, 22);
+    c.fillStyle = 'rgba(255,255,255,.22)';
+    c.fill();
+    c.setLineDash([26, 16]);
+    c.lineDashOffset = -time * 50;
+    ink(c, null, 11, INK);
+    ink(c, null, 6, e.dur - e.t < 5 && Math.floor(time * 6) % 2 ? PALETTE.red : white);
+    c.setLineDash([]);
+    c.lineDashOffset = 0;
+    label(c, `${Math.min(100, Math.floor(e.share * 100))}%`, x + w / 2, y - 20, 30, white);
+  }
+
   /** Props, kids, boss and player sorted by how far down the screen they stand. */
   private drawStanding(run: Run, px: number, py: number): void {
     const { c, cam, time } = this;
-    const list: { y: number; draw: () => void }[] = [];
+    const list = this.order;
+    list.length = 0;
+    const add = (y: number): Standing => {
+      const s = (this.standing[list.length] ??= { y, prop: null, feature: null, enemy: null, draw: null });
+      s.y = y;
+      s.prop = s.feature = s.enemy = s.draw = null;
+      list.push(s);
+      return s;
+    };
     for (const o of run.obstacles) {
-      if (cam.sees(o.x + o.w / 2, o.y + o.h / 2, Math.max(o.w, o.h) / 2 + 110)) list.push({ y: o.y + o.h, draw: () => drawObstacle(c, o, run) });
+      if (cam.sees(o.x + o.w / 2, o.y + o.h / 2, Math.max(o.w, o.h) / 2 + 110)) add(o.y + o.h).prop = o;
     }
-    for (const f of run.features) if (f.alive && cam.sees(f.x, f.y, 80)) list.push({ y: f.y + 16, draw: () => drawFeature(c, f, time) });
-    for (const e of run.enemies.items) if (cam.sees(e.x, e.y, 140)) list.push({ y: e.y + e.r, draw: () => drawEnemy(c, e, time) });
+    for (const f of run.features) if (f.alive && cam.sees(f.x, f.y, 80)) add(f.y + 16).feature = f;
+    for (const e of run.enemies.items) if (cam.sees(e.x, e.y, 140)) add(e.y + e.r).enemy = e;
     if (run.boss) {
       const b = run.boss;
       const saved = run.phase === 'ending' || run.phase === 'won';
       if (saved && b.def.id === 'safedi') {
-        list.push({ y: b.y + 90, draw: () => drawFountain(c, b.x, b.y, time) });
-        this.addCrowd(run, list);
+        add(b.y + 90).draw = () => drawFountain(c, b.x, b.y, time);
+        this.addCrowd(run, (y, draw) => { add(y).draw = draw; });
       } else if (run.phase === 'bossDefeat' && b.def.id !== 'safedi') {
-        list.push({ y: b.y + 40, draw: () => this.drawBeatenBoss(run) });
-      } else list.push({ y: b.y + 50, draw: () => drawBoss(c, b, run, time) });
+        add(b.y + 40).draw = () => this.drawBeatenBoss(run);
+      } else add(b.y + 50).draw = () => drawBoss(c, b, run, time);
     }
     if (run.level.trainY !== undefined) {
       const y = run.level.trainY;
-      list.push({ y: y + 48, draw: () => drawTrain(c, run, y) });
+      add(y + 48).draw = () => drawTrain(c, run, y);
     }
     list.sort((a, b) => a.y - b.y);
-    for (const d of list) d.draw();
+    for (const s of list) {
+      if (s.enemy) drawEnemy(c, s.enemy, time);
+      else if (s.prop) drawObstacle(c, s.prop, run);
+      else if (s.feature) drawFeature(c, s.feature, time);
+      else s.draw!();
+    }
     // The player is always on top so you never lose yourself in a crowd.
     this.drawPlayer(run, px, py);
   }
 
-  private addCrowd(run: Run, list: { y: number; draw: () => void }[]): void {
+  private addCrowd(run: Run, add: (y: number, draw: () => void) => void): void {
     const { c, time, fx } = this;
     const b = run.boss!;
     const guests = fx.guests.length > 0 ? fx.guests : (['chhotu', 'pinky', 'bablu', 'dabba', 'chhotu', 'pinky'] as const);
@@ -147,11 +313,11 @@ export class Renderer {
       const x = b.x + Math.cos(a) * (230 + ring * 75);
       const y = b.y + 60 + Math.sin(a) * (150 + ring * 55);
       const r = 15 * Math.min(1.9, ENEMIES[kind].size);
-      list.push({ y: y + r, draw: () => drawDancer(c, kind, r, x, y, time + i, false, Math.sin(a) > 0) });
+      add(y + r, () => drawDancer(c, kind, r, x, y, time + i, false, Math.sin(a) > 0));
     }
     for (const [i, id] of run.build.beaten.filter((k) => k !== 'safedi').entries()) {
       const x = b.x + (i - 1.5) * 95;
-      list.push({ y: b.y + 170, draw: () => drawBossKid(c, id, x, b.y + 170, 25, time + i, false) });
+      add(b.y + 170, () => drawBossKid(c, id, x, b.y + 170, 25, time + i, false));
     }
   }
 
@@ -193,7 +359,7 @@ export class Renderer {
     const blink = p.inv > 0 && p.inv < 5 && Math.floor(time * 18) % 2 === 0 && !lost;
     c.globalAlpha = blink ? 0.55 : 1;
     const dance = run.phase === 'bossDefeat' || run.phase === 'ending' || run.phase === 'won';
-    drawHero(c, px, py, p.r + 1, {
+    drawHero(c, run.build.hero, px, py, p.r + 1, {
       walk: p.walk, speed, left, time, hurt: this.fx.hurt - (0.35 - HURT_TINT),
       stain: lost ? 4 : Math.round((1 - p.hp / p.stat('maxHp')) * 4), hop: dance ? Math.abs(Math.sin(time * 9)) * 13 : 0,
     });
@@ -213,11 +379,18 @@ export class Renderer {
           }
           return;
         }
+        if (w.id === 'halo') {
+          for (let h = 0; h < HALO.count; h++) {
+            const at = haloPosition(run, h);
+            c.save(); c.translate(at.x + dx, at.y + dy); c.rotate(time * 11); c.scale(HALO.r / 19, HALO.r / 19); drawToy(c, 'gujiya', true); c.restore();
+          }
+          return;
+        }
         const at = weaponSlot(run, i);
         c.save();
         c.translate(at.x + dx, at.y + dy + Math.sin(time * 4 + i) * 2);
         c.scale(0.68, 0.68);
-        if (w.id !== 'drum' && w.id !== 'gujiya') {
+        if (w.id !== 'drum' && w.id !== 'gujiya' && w.id !== 'thunder') {
           c.rotate(w.angle);
           if (Math.cos(w.angle) < 0) c.scale(1, -1);
         }
@@ -283,7 +456,9 @@ export class Renderer {
       ink(c, color, 3.4);
       c.restore();
     };
-    for (const e of run.enemies.items) if (e.elite) mark(e.x, e.y, '#FFC933', 15);
+    for (const e of run.enemies.items) if (e.elite || e.kind === 'gold') mark(e.x, e.y, '#FFC933', e.kind === 'gold' ? 21 : 15);
+    const sq = run.streets.now?.area;
+    if (sq) mark(sq.x + sq.w / 2, sq.y + sq.h / 2, pink, 21);
     if (run.boss && (run.phase === 'boss' || run.phase === 'bossIntro')) mark(run.boss.x, run.boss.y, run.boss.def.color, 21);
     for (const k of run.pickups.items) if (k.kind === 'chest') mark(k.x, k.y, PALETTE.violet, 15);
   }
@@ -309,11 +484,17 @@ export class Renderer {
     const { c, cam, fx } = this;
     const { sw, sh } = cam;
     if (fx.hurt > 0) {
-      const g = c.createRadialGradient(sw / 2, sh / 2, Math.min(sw, sh) * 0.35, sw / 2, sh / 2, Math.hypot(sw, sh) * 0.55);
-      g.addColorStop(0, 'rgba(240,67,47,0)');
-      g.addColorStop(1, `rgba(240,67,47,${fx.hurt * (this.motion ? 1.3 : 0.6)})`);
-      c.fillStyle = g;
-      c.fillRect(0, 0, sw, sh);
+      // A stretched picture: a gradient of its own would make the graphics card stop at the first hit.
+      const edge = sprite('hurt', 128, 128, 0, 0, 1, (d) => {
+        const g = d.createRadialGradient(64, 64, 30, 64, 64, 88);
+        g.addColorStop(0, 'rgba(240,67,47,.004)');
+        g.addColorStop(1, 'rgba(240,67,47,1)');
+        d.fillStyle = g;
+        d.fillRect(0, 0, 128, 128);
+      });
+      c.globalAlpha = fx.hurt * (this.motion ? 1.3 : 0.6);
+      c.drawImage(edge.sheet, edge.sx, edge.sy, edge.sw, edge.sh, 0, 0, sw, sh);
+      c.globalAlpha = 1;
     }
     if (fx.flash.a > 0) {
       c.globalAlpha = fx.flash.a * (this.motion ? 1 : 0.35);
@@ -359,9 +540,10 @@ export class Renderer {
     const { sw, sh } = this.cam;
     const slide = Math.min(1, b.t / 0.25) * Math.min(1, (2.6 - b.t) / 0.25);
     const e = 1 - (1 - slide) ** 3;
-    const size = Math.min(54, sw / (b.title.length * 0.62));
+    // Banners in the middle of a fight stay small and high, so they hide nobody.
+    const size = Math.min(b.small ? 30 : 54, sw / (b.title.length * 0.62));
     const h = size * 2.3;
-    const y = sh * 0.3;
+    const y = b.small ? Math.max(170, sh * 0.24) : sh * 0.3;
     c.save();
     c.translate(sw / 2 + (1 - e) * (b.t < 1 ? -sw : sw), y);
     c.rotate(-0.025);

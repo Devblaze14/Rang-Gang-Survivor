@@ -21,7 +21,7 @@ export const BOSSES: Record<BossId, BossDef> = {
     helperName: 'Mega Balloon', helperText: 'Drops one giant balloon on the biggest group',
   },
   dj: {
-    id: 'dj', name: 'DJ DHAMAKA', title: 'Everything drops on the beat', hp: 4200, touch: 12,
+    id: 'dj', name: 'DJ DHAMAKA', title: 'Everything drops on the beat', hp: 4700, touch: 12,
     color: PALETTE.violet, defeatLine: 'You have rhythm, yaar. Next set is yours!',
     helperName: 'Bass Rings', helperText: 'Four beats of stunning sound rings',
   },
@@ -31,12 +31,12 @@ export const BOSSES: Record<BossId, BossDef> = {
     helperName: 'Pink Reaction', helperText: 'Turns all nearby enemy paint pink',
   },
   chachi: {
-    id: 'chachi', name: 'TANKER CHACHI', title: 'Slippers at the ready', hp: 34000, touch: 16,
+    id: 'chachi', name: 'TANKER CHACHI', title: 'Slippers at the ready', hp: 41000, touch: 16,
     color: PALETTE.marigold, defeatLine: 'Ha! Get in, beta. I am driving.',
     helperName: 'Tanker Charge', helperText: 'Charges straight across the screen',
   },
   safedi: {
-    id: 'safedi', name: 'SAFEDI 9000', title: 'Everything white. Forever.', hp: 52000, touch: 14,
+    id: 'safedi', name: 'SAFEDI 9000', title: 'Everything white. Forever.', hp: 70000, touch: 14,
     color: '#8FD3FF', defeatLine: '', helperName: '', helperText: '',
   },
 };

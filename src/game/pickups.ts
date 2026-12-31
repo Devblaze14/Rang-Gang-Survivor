@@ -1,4 +1,5 @@
 import { ENEMIES } from '../data/enemies.ts';
+import { RULES } from '../data/heroes.ts';
 import { PALETTE } from '../data/palette.ts';
 import { PLAYER } from '../data/player.ts';
 import type { Run } from './run.ts';
@@ -42,6 +43,9 @@ export function dropLoot(run: Run, e: Enemy): void {
   else if (run.rng.chance(0.005)) drop(run, 'magnet', e.x, e.y);
 }
 
+/** What a laddoo that heals `amount` is worth to this hero. */
+export const laddoo = (run: Run, amount: number): number => amount * (run.build.hero === 'nani' ? RULES.laddoo : 1);
+
 export function collectAll(run: Run): void {
   for (const p of run.pickups.items) p.pulled = true;
 }
@@ -83,9 +87,9 @@ function take(run: Run, p: Pickup): void {
       run.emit({ t: 'puff', x: p.x, y: p.y, r: 10, color: PALETTE.marigold, count: 4 });
       break;
     case 'laddoo':
-      pl.heal(PLAYER.laddooHeal);
+      pl.heal(laddoo(run, PLAYER.laddooHeal));
       run.sound('heal');
-      run.emit({ t: 'text', x: pl.x, y: pl.y - 50, text: `+${PLAYER.laddooHeal}`, color: PALETTE.green });
+      run.emit({ t: 'text', x: pl.x, y: pl.y - 50, text: `+${laddoo(run, PLAYER.laddooHeal)}`, color: PALETTE.green });
       break;
     case 'thandai':
       pl.thandai = PLAYER.thandai.seconds;

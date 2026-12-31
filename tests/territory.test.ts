@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PLAYER } from '../src/data/player.ts';
+import { HEROES } from '../src/data/heroes.ts';
 import { GROUND, Territory } from '../src/game/territory.ts';
 import { advance, arena } from './helpers.ts';
 
@@ -38,7 +39,7 @@ describe('territory', () => {
       advance(run, 1, { x: 1, y: 0, blast: false, helper: false });
       return run.player.x - x;
     };
-    expect(speed(1) / speed(0)).toBeCloseTo(PLAYER.pinkSpeed, 1);
+    expect(speed(1) / speed(0)).toBeCloseTo(HEROES.chintu.pinkSpeed, 1);
     expect(speed(2) / speed(0)).toBeCloseTo(PLAYER.enemyPaintSpeed, 1);
 
     const run = arena();

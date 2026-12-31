@@ -1,5 +1,5 @@
 import { PALETTE } from '../data/palette.ts';
-import { WEAPONS, weaponDamage } from '../data/weapons.ts';
+import { isFusion, WEAPONS, weaponDamage } from '../data/weapons.ts';
 import { splash } from './combat.ts';
 import { blockedLine, dist, TAU } from './geometry.ts';
 import type { Run } from './run.ts';
@@ -7,6 +7,13 @@ import type { OwnedWeapon, Target } from './types.ts';
 
 export const HOSE = { orbit: 85, radius: 27, spin: 3.6 } as const;
 export const DRUM_RADIUS = 150;
+export const HALO = { count: 3, orbit: 118, r: 34, spin: 2.7 } as const;
+const STORM = { jets: 5, speed: 560, reach: 0.95 } as const;
+
+export function haloPosition(run: Run, i: number): { x: number; y: number } {
+  const a = run.time * HALO.spin + (i / HALO.count) * TAU;
+  return { x: run.player.x + Math.cos(a) * HALO.orbit, y: run.player.y + Math.sin(a) * HALO.orbit };
+}
 
 /** Where weapon `i` floats around the player. Shared with the renderer so shots leave the right place. */
 export function weaponSlot(run: Run, i: number): { x: number; y: number } {
@@ -28,20 +35,38 @@ export function updateWeapons(run: Run, dt: number): void {
   const pl = run.player;
   const rate = pl.attackSpeed;
   pl.weapons.forEach((w, i) => {
-    w.cd -= dt * rate;
+    w.cd -= dt * rate * (w.id === pl.hero.weapon ? pl.hero.mastery : 1);
     if (w.cd > 0) return;
     if (fire(run, w, i)) w.cd += WEAPONS[w.id].interval;
     if (w.cd < 0) w.cd = 0;
   });
 }
 
+const FUSION_SOUND = { storm: 'pichkari', comet: 'mortar', thunder: 'drum', halo: 'hose' } as const;
+
+/** Reused by every search, because this runs many times a second. */
+const near: Target[] = [];
+
 function nearestTarget(run: Run, range: number, needsSight: boolean): Target | null {
   const { x, y } = run.player;
-  const found: { t: Target; d: number }[] = [];
-  run.targetsNear(x, y, range, (t) => found.push({ t, d: dist(x, y, t.x, t.y) - t.r }));
-  found.sort((a, b) => a.d - b.d);
-  if (!needsSight) return found[0]?.t ?? null;
-  for (const f of found.slice(0, 6)) if (!blockedLine(run.obstacles, x, y, f.t.x, f.t.y)) return f.t;
+  near.length = 0;
+  run.targetsNear(x, y, range, (t) => near.push(t));
+  // Usually the closest one is in sight, so look for the smallest instead of sorting the crowd.
+  for (let tries = needsSight ? 6 : 1; tries > 0 && near.length > 0; tries--) {
+    let best = 0;
+    let d = Infinity;
+    for (let i = 0; i < near.length; i++) {
+      const t = near[i]!;
+      const gap = dist(x, y, t.x, t.y) - t.r;
+      if (gap < d) {
+        d = gap;
+        best = i;
+      }
+    }
+    const t = near[best]!;
+    if (!needsSight || !blockedLine(run.obstacles, x, y, t.x, t.y)) return t;
+    near.splice(best, 1);
+  }
   return null;
 }
 
@@ -131,8 +156,56 @@ function fire(run: Run, w: OwnedWeapon, slot: number): boolean {
       }
       break;
     }
+    case 'storm': {
+      if (!nearestTarget(run, range * 1.1, false)) return false;
+      w.angle = (w.angle + 0.37) % TAU;
+      for (let i = 0; i < STORM.jets; i++) {
+        const s = run.shoot('stream', pl.x, pl.y - 6, w.angle + (i / STORM.jets) * TAU, STORM.speed, w.id);
+        s.damage = damage;
+        s.r = 10;
+        s.life = (range * STORM.reach) / STORM.speed;
+        s.pierce = 1;
+        s.weaponLevel = 1;
+      }
+      break;
+    }
+    case 'comet': {
+      const spots = crowds(run, range * 1.5, 4);
+      if (spots.length === 0) return false;
+      for (let i = 0; i < 4; i++) {
+        // Without four crowds the rest land around the first ones.
+        const t = spots[i % spots.length]!;
+        const off = i < spots.length ? 0 : 70;
+        const a = run.rng.angle();
+        const s = run.shoot('balloon', from.x, from.y, 0, 0, w.id);
+        Object.assign(s, { ax: from.x, ay: from.y, bx: t.x + Math.cos(a) * off, by: t.y + Math.sin(a) * off, r: 98, life: 0.5 + i * 0.09, damage, weaponLevel: 3 });
+      }
+      break;
+    }
+    case 'thunder': {
+      if (!nearestTarget(run, DRUM_RADIUS * 1.5, false) || !run.onBeat) return false;
+      run.addRing({ x: pl.x, y: pl.y, max: DRUM_RADIUS * 1.4, speed: 560, damage, friendly: true, weapon: w.id, stun: 0.45 });
+      const base = run.rng.angle();
+      for (let i = 0; i < 12; i++) {
+        const s = run.shoot('pellet', pl.x, pl.y, base + (i / 12) * TAU, 520, w.id);
+        s.damage = damage * 0.55;
+        s.r = 12;
+        s.life = (range * 0.85) / 520;
+        s.weaponLevel = 4;
+      }
+      break;
+    }
+    case 'halo': {
+      for (let i = 0; i < HALO.count; i++) {
+        const p = haloPosition(run, i);
+        splash(run, p.x, p.y, HALO.r, damage, { weapon: w.id, push: 90 });
+        run.paintPink(p.x, p.y, HALO.r * 0.7);
+      }
+      break;
+    }
   }
-  run.sound(w.id);
+  // Fusions borrow the sounds of the weapons they are made of.
+  run.sound(isFusion(w.id) ? FUSION_SOUND[w.id] : w.id);
   return true;
 }
 

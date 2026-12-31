@@ -1,6 +1,9 @@
 import { PALETTE } from '../data/palette.ts';
-import type { WeaponId } from '../data/weapons.ts';
-import { box, circle, heartPath, ink, line, makeCanvas, oval, poly, sprite, stamp, starPath, TAU, type Ctx } from './draw.ts';
+import { HERO_IDS, type HeroId } from '../data/heroes.ts';
+import { STAT_IDS, STATS } from '../data/upgrades.ts';
+import { isFusion, WEAPONS, type WeaponId } from '../data/weapons.ts';
+import { HERO_LOOKS } from './characters.ts';
+import { box, circle, heartPath, ink, line, oval, poly, sprite, stamp, starPath, TAU, type Ctx } from './draw.ts';
 
 const { ink: INK, pink, marigold, sky, violet, green, red, white } = PALETTE;
 const GOLD = '#FFC933';
@@ -59,6 +62,31 @@ const TOYS: Record<WeaponId, (c: Ctx, gold: boolean) => void> = {
     c.closePath();
     ink(c, gold ? GOLD : sky, 2.5);
     circle(c, 5, 0, 4); ink(c, white, 2.2);
+  },
+  storm(c) {
+    // A round tank with barrels all around.
+    for (let i = 0; i < 5; i++) {
+      c.save(); c.rotate((i / 5) * TAU); box(c, 8, -4.5, 14, 9, 3); ink(c, pink, 2.5); c.restore();
+    }
+    circle(c, 0, 0, 12.5); ink(c, GOLD, 2.8);
+    circle(c, 0, 0, 5.5); ink(c, '#BDEBFF', 2.4);
+  },
+  comet(c) {
+    for (const [y, col] of [[-7, marigold], [0, violet], [7, sky]] as const) { poly(c, [[-22, y], [2, y - 5], [2, y + 5]]); ink(c, col, 2.2); }
+    circle(c, 7, 0, 13); ink(c, GOLD, 2.8);
+    starPath(c, 7, 0, 7.5); ink(c, pink, 2);
+  },
+  thunder(c) {
+    box(c, -18, -12, 36, 24, 9); ink(c, GOLD, 2.8);
+    for (const x of [-17, 17]) { oval(c, x, 0, 5, 12); ink(c, white, 2.5); }
+    poly(c, [[3, -16], [-8, 2], [-1, 2], [-4, 16], [9, -3], [1, -3]]); ink(c, violet, 2.4);
+  },
+  halo(c) {
+    oval(c, 0, 0, 20, 15); ink(c, null, 6.5, INK);
+    oval(c, 0, 0, 20, 15); ink(c, null, 2.8, pink);
+    for (const [x, y] of [[-14, -9], [15, -7], [0, 14]] as const) {
+      c.beginPath(); c.arc(x, y + 3, 8.5, Math.PI, TAU); c.quadraticCurveTo(x, y + 7, x - 8.5, y + 3); c.closePath(); ink(c, GOLD, 2.4);
+    }
   },
 };
 
@@ -127,21 +155,54 @@ export function drawSymbol(c: Ctx, id: string): void {
 
 export const isToy = (id: string): id is WeaponId => id in TOYS;
 
+/** Paints in memory instead of on the graphics card, because reading a picture back from there is slow. */
+function picture(size: number, x: number, y: number, scale: number, paint: (c: Ctx) => void): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const c = canvas.getContext('2d', { willReadFrequently: true })!;
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  c.translate(x, y);
+  c.scale(scale, scale);
+  paint(c);
+  return canvas.toDataURL();
+}
+
 const urls = new Map<string, string>();
 /** Icon as an image URL for the DOM screens. */
 export function iconUrl(id: string, gold = false): string {
   const key = `${id}-${gold}`;
   let url = urls.get(key);
   if (!url) {
-    const { canvas, ctx } = makeCanvas(144, 144);
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.translate(72, 72);
-    ctx.scale(3.05, 3.05);
-    if (isToy(id)) TOYS[id](ctx, gold);
-    else (SYMBOLS[id] ?? SYMBOLS['star']!)(ctx);
-    url = canvas.toDataURL();
+    url = picture(144, 72, 72, 3.05, (c) => {
+      if (isToy(id)) TOYS[id](c, gold);
+      else (SYMBOLS[id] ?? SYMBOLS['star']!)(c);
+    });
     urls.set(key, url);
   }
   return url;
+}
+
+/** The whole hero, standing still. */
+export function heroUrl(id: HeroId): string {
+  const key = `hero-${id}`;
+  let url = urls.get(key);
+  if (!url) urls.set(key, (url = picture(200, 104, 126, 2, (c) => HERO_LOOKS[id].draw(c, 21))));
+  return url;
+}
+
+/** Prepares every icon during loading, a few at a time, so none is made in the middle of a fight. */
+export async function warmIcons(): Promise<void> {
+  const jobs = [
+    ...(Object.keys(WEAPONS) as WeaponId[]).flatMap((id) => [() => iconUrl(id, isFusion(id)), () => iconUrl(id, true)]),
+    ...['coin', 'star', 'drop', 'laddoo', 'reroll', ...STAT_IDS.map((id) => STATS[id].icon)].map((id) => () => iconUrl(id)),
+    ...HERO_IDS.map((id) => () => heroUrl(id)),
+  ];
+  for (let start = performance.now(); jobs.length > 0; ) {
+    jobs.pop()!();
+    if (performance.now() - start < 12) continue;
+    await new Promise((go) => setTimeout(go));
+    start = performance.now();
+  }
 }

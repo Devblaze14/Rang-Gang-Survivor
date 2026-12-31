@@ -8,7 +8,6 @@ export const PLAYER = {
   critMultiplier: 2,
   invulnerable: 0.45,
   /** Painted-ground rules. */
-  pinkSpeed: 1.15,
   pinkRegen: 1,
   enemyPaintSpeed: 0.88,
   blast: { radius: 180, damage: 60, cooldown: 9, push: 340 },

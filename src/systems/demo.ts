@@ -1,16 +1,19 @@
+import type { HeroId } from '../data/heroes.ts';
+import { WORLD } from '../data/levels.ts';
 import { newBuild, Run } from '../game/run.ts';
 import { spawnEnemy } from '../game/enemies.ts';
 import { spawnPoint } from '../game/spawner.ts';
 import type { StepInput } from '../game/types.ts';
 
 /** The battle behind the title: a strong build that wanders about by itself and cannot lose. */
-export function createDemo(maxEnemies: number): Run {
-  const build = newBuild();
+export function createDemo(maxEnemies: number, hero: HeroId = 'chintu'): Run {
+  const build = newBuild(hero);
   build.weapons = [
     { id: 'pichkari', level: 3 }, { id: 'mortar', level: 2 }, { id: 'gujiya', level: 1 },
   ];
   build.level = 1;
   const run = new Run({ seed: 2026, build, maxEnemies: Math.min(60, maxEnemies) });
+  run.streets.stop();
   run.phaseTime = 35;
   return run;
 }
@@ -20,8 +23,8 @@ export function demoInput(run: Run): StepInput {
   p.hp = p.stat('maxHp');
   // Circle the map, leaning away from whoever is closest.
   const t = run.time * 0.35;
-  let x = 1400 + Math.cos(t) * 420 - p.x;
-  let y = 1000 + Math.sin(t) * 300 - p.y;
+  let x = WORLD.w / 2 + Math.cos(t) * 420 - p.x;
+  let y = WORLD.h / 2 + Math.sin(t) * 300 - p.y;
   const d = Math.hypot(x, y) || 1;
   x /= d;
   y /= d;

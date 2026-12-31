@@ -12,6 +12,8 @@ test.beforeEach(async ({ page }) => {
   page.on('response', (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
   (page as any).bad = bad;
   await page.goto('./');
+  // The title is there once the Bridge, the save and the sounds are ready.
+  await page.locator('[data-act="play"]').waitFor();
 });
 test.afterEach(({ page }) => {
   expect((page as any).bad).toEqual([]);
@@ -80,14 +82,53 @@ test('title, first move and automatic fire', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => (window as any).__game.run.build.kills), { timeout: 15_000 }).toBeGreaterThan(0);
 });
 
+test('a chosen hero starts the run and is remembered', async ({ page }) => {
+  await press(page, 'heroes');
+  await page.locator('.hero-card[data-value="nani"]').click();
+  await expect(page.locator('.hero-card.on')).toHaveAttribute('data-value', 'nani');
+  await press(page, 'back');
+  await expect(page.locator('.btn.hero')).toContainText('Nani Turbo');
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.locator('.btn.hero')).toContainText('Nani Turbo');
+  await start(page);
+  expect(await page.evaluate(() => { const { build } = (window as any).__game.run; return [build.hero, build.weapons[0].id]; })).toEqual(['nani', 'mortar']);
+});
+
+test('running a circle closes a Colour Loop', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => new Promise<void>((done) => {
+    const { run } = (window as any).__game;
+    run.player.inv = 1e9;
+    // Upgrade cards would stop the clock in the middle of the circle.
+    run.gainXp = () => {};
+    // Real key events, timed by the game's own clock, because a busy computer plays slower.
+    const legs = [['KeyD', 0.7], ['KeyS', 0.7], ['KeyA', 0.7], ['KeyW', 0.9]] as const;
+    const from = run.time;
+    let held = '';
+    const tick = (): void => {
+      let t = run.time - from;
+      const leg = legs.find(([, length]) => (t -= length) < 0);
+      if (leg?.[0] !== held) {
+        if (held) window.dispatchEvent(new KeyboardEvent('keyup', { code: held }));
+        held = leg?.[0] ?? '';
+        if (held) window.dispatchEvent(new KeyboardEvent('keydown', { code: held }));
+      }
+      if (leg) requestAnimationFrame(tick);
+      else done();
+    };
+    tick();
+  }));
+  expect(await page.evaluate(() => (window as any).__game.run.loop.closed)).toBeGreaterThan(0);
+});
+
 test('mouse steering and Gulal Blast', async ({ page }) => {
   await start(page);
   const at = await page.evaluate(() => (window as any).__game.run.player.y);
   await page.mouse.move(640, 680);
   await page.mouse.down();
-  await page.waitForTimeout(500);
+  await expect.poll(() => page.evaluate(() => (window as any).__game.run.player.y)).toBeGreaterThan(at + 50);
   await page.mouse.up();
-  expect(await page.evaluate(() => (window as any).__game.run.player.y)).toBeGreaterThan(at + 50);
   await page.keyboard.press('Space');
   await expect.poll(() => page.evaluate(() => (window as any).__game.run.player.blastCd)).toBeGreaterThan(0);
 });
@@ -364,13 +405,13 @@ for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }, { 
   test.describe(`${size.width} x ${size.height}`, () => {
     test.use({ viewport: size, hasTouch: touch, isMobile: touch, ...(touch && { userAgent }) });
     test('menus fit, and the first hint hides no button', async ({ page }) => {
-      for (const name of ['how', 'settings', 'credits']) {
+      for (const name of ['how', 'settings', 'credits', 'heroes']) {
         await press(page, name);
         await page.waitForTimeout(300);
         const r = (await page.locator('.sheet').boundingBox())!;
         expect(r.y, name).toBeGreaterThanOrEqual(-1);
         expect(r.y + r.height, name).toBeLessThanOrEqual(size.height + 1);
-        await page.locator('#screen .btn.main').click();
+        await press(page, 'back');
       }
       await press(page, 'play');
       await expect(page.locator('.hint')).toBeVisible();
